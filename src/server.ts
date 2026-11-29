@@ -193,7 +193,8 @@ app.use(
   }),
 );
 
-serve({ fetch: app.fetch, port: config.port, hostname: "127.0.0.1" }, ({ port }) => {
+// transformers.js caches downloads only when the fetch response is instanceof Response.
+serve({ fetch: app.fetch, port: config.port, hostname: "127.0.0.1", overrideGlobalObjects: false }, ({ port }) => {
   console.log(`newsfeed-lite on http://localhost:${port}`);
 });
 
