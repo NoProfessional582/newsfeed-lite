@@ -183,8 +183,8 @@ try {
         await page.locator("#studioSettingsBtn").click();
         const settings = page.locator("#studioSettingsDlg");
         await expect(settings).toBeVisible();
-        await expect(settings.locator('[data-list="pillars"] textarea[data-desc]')).toBeVisible();
-        await expect(settings.locator('[data-list="audiences"] textarea[data-desc]')).toBeVisible();
+        await expect(settings.locator('[data-list="pillars"] textarea[data-desc]').first()).toBeVisible();
+        await expect(settings.locator('[data-list="audiences"] textarea[data-desc]').first()).toBeVisible();
         if (!phone) expect(await settings.evaluate(dialog => dialog.getBoundingClientRect().width)).toBeGreaterThan(640);
         if (viewport.width === 390) {
           const overflow = await settings.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth);
@@ -216,7 +216,7 @@ try {
           if (stage === "Archived") {
             await expect(modal.getByRole("tablist")).toBeHidden();
           } else {
-            await expect(modal.getByRole("tab", { name: stage, exact: true })).toHaveAttribute("aria-selected", "true");
+            await expect(modal.getByRole("tab", { name: new RegExp(`^${stage}(?:•)?$`) })).toHaveAttribute("aria-selected", "true");
           }
 
           // Each post opens at the top, even after the previous one was scrolled to its end.
