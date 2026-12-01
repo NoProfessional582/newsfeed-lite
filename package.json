@@ -12,6 +12,7 @@
     "crawl": "node src/crawl-once.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
+    "test:live": "node --test \"test/live/**/*.live.ts\"",
     "mcp": "node src/mcp.ts"
   },
   "dependencies": {
