@@ -186,6 +186,10 @@ try {
         await expect(settings.locator('[data-list="pillars"] textarea[data-desc]')).toBeVisible();
         await expect(settings.locator('[data-list="audiences"] textarea[data-desc]')).toBeVisible();
         if (!phone) expect(await settings.evaluate(dialog => dialog.getBoundingClientRect().width)).toBeGreaterThan(640);
+        if (viewport.width === 390) {
+          const overflow = await settings.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth);
+          expect(overflow).toBeLessThanOrEqual(1);
+        }
         await settings.locator("#studioSettingsClose").click();
         await page.getByRole("button", { name: "Latest", exact: true }).click();
         for (const selector of ["#status", "#refresh", "#profileBtn", "#sourcesBtn"]) {

@@ -288,6 +288,7 @@ test("Studio header and board/settings layout rules match the responsive design"
   assert.match(css, /\.st-board \{[^}]*align-items: stretch/);
   assert.match(css, /\.st-col \{[^}]*min-height: clamp\(360px, calc\(100vh - 210px\), 680px\)/);
   assert.match(css, /dialog\.st-settings-dlg \{ width: min\(860px, 92vw\); \}/);
+  assert.match(css, /@media \(max-width: 767px\) \{\s*\.st-row \{ grid-template-columns: minmax\(0, 1fr\); \}/);
 });
 
 test("each active stage puts its forward actions in the footer once, after Delete and Back", async () => {

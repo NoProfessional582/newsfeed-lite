@@ -506,6 +506,7 @@
   .st-settings textarea.st-field { margin-top: 6px; }
   .st-rows { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
   .st-row { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(0, 2.4fr) auto; gap: 8px; align-items: start; }
+  .st-row > button { justify-self: end; }
   .st-desc { min-height: 56px; resize: vertical; }
   .st-add { margin-top: 8px; }
   .st-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -516,6 +517,9 @@
   @media (max-width: 560px) {
     .st-row { grid-template-columns: minmax(0, 1fr); }
     .st-grid3 { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 767px) {
+    .st-row { grid-template-columns: minmax(0, 1fr); }
   }
 
   /* AI jobs: spinners, warnings, failures, refined angles and the refine box */

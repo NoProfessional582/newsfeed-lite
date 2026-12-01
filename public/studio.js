@@ -26,7 +26,12 @@
   const el = (id) => document.getElementById(id);
   const stageIndex = (status) => STAGE_KEYS.indexOf(status);
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const dateLabel = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const dateLabel = (iso, { omitCurrentYear = false } = {}) => {
+    const date = new Date(iso);
+    const options = { month: "short", day: "numeric" };
+    if (!omitCurrentYear || date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+    return date.toLocaleDateString(undefined, options);
+  };
   const providerName = (p) => PROVIDER_NAME[p] ?? p;
   // "Claude · claude-sonnet" when the model is set, else just the name.
   const providerLabel = (p, model) => (model ? `${providerName(p)} · ${model}` : providerName(p));
@@ -94,13 +99,6 @@
     return days < 1 ? "flagged today" : `flagged ${plural(days, "day")} ago`;
   }
 
-  function postedCardDate(iso) {
-    const date = new Date(iso);
-    const options = { month: "short", day: "numeric" };
-    if (date.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
-    return `posted ${new Intl.DateTimeFormat("en-US", options).format(date)}`;
-  }
-
   const isFaded = (p) => (p.status === "idea" || p.status === "angle") && Date.now() - Date.parse(p.created_at) > FADE_AFTER;
 
   const parseTags = (raw) =>
@@ -145,7 +143,7 @@
       <span class="st-card-title">${esc(p.article_title)}</span>
       <span class="st-card-meta">${esc(p.source_title || host(p.article_url))}</span>
       ${chips ? `<span class="st-chips">${chips}</span>` : ""}
-      <span class="st-card-age">${p.fetch_warning ? warnDot : ""}${p.status === "posted" && p.posted_at ? postedCardDate(p.posted_at) : flaggedLine(p)}</span>
+      <span class="st-card-age">${p.fetch_warning ? warnDot : ""}${p.status === "posted" && p.posted_at ? `posted ${dateLabel(p.posted_at, { omitCurrentYear: true })}` : flaggedLine(p)}</span>
       ${running}
     </button>`;
   }
