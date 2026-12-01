@@ -91,7 +91,7 @@ Posts move through five stages: **Idea → Angle → Draft → Approved → Post
 | Approved | Copy the post and the first comment, then mark it as posted, optionally with the LinkedIn URL. |
 | Posted | The post stays here until it archives. |
 
-Moving forward only happens through the buttons in the detail panel, so a gate can't be skipped.
+Moving forward only happens through the buttons in the post modal, so a gate can't be skipped.
 **Back** moves a post one stage and keeps everything, but clears that stage's approval. **Delete**
 removes a post for good, after a confirmation. Deleting an idea also removes its flag on the feed.
 

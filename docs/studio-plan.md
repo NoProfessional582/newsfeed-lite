@@ -257,10 +257,12 @@ and so on).
 - **Board:** five columns with counts. Each card shows the article title, source, type and
   audience chips, age ("flagged 9 days ago", fading after 14 days for commentary since news goes
   stale), a spinner with the provider name while a job runs, and an amber marker if the last
-  fetch failed. Forward moves only happen through buttons in the detail panel, so a gate can't be
+  fetch failed. Forward moves only happen through buttons in the post modal, so a gate can't be
   skipped. There's no drag and drop in the first version.
 - **On phones** (under 768 px), the columns become a tab strip showing one column at a time.
-- **Detail panel** (a side drawer on desktop, full screen on phones), by stage:
+- **Post modal** (a large centred tabbed modal on desktop, full screen on phones), with one tab per
+  stage (Idea, Angle, Draft, Approved, Posted). Opens on the current stage; earlier stages are
+  read-only summaries and later stages are disabled. By stage:
   - **Idea:** note; Commentary / Experience toggle, which changes the question; audience
     dropdown; the question's text box; provider (default Gemini) with a "Compare all three"
     checkbox; **Generate angles**.
@@ -313,7 +315,7 @@ and so on).
 
 Each phase leaves the app working.
 
-1. **Studio without AI.** Tables, migration, settings page, Studio tab, board, detail panel with
+1. **Studio without AI.** Tables, migration, settings page, Studio tab, board, post modal with
    manual angle and draft editing, LinkedIn preview and meter, copy buttons, posted, archive, back.
    Usable on its own as a manual pipeline.
 2. **Gemini.** Runner, `agy` adapter, prompts, the angles/refine/draft/revise jobs, polling UI,
