@@ -294,24 +294,37 @@
   // What the agent read: the fetch warning (amber, with Retry at the Angle stage) and its summary.
   // One block per provider that finished a job of this kind (a compare run has one each), limited to
   // `provider` when given.
-  function sourceHtml(p, kind, retry, provider = null) {
+  function sourceJobs(p, kind, provider = null) {
     return (p.latest_jobs ?? [])
-      .filter((j) => j.kind === kind && j.status === "done" && (!provider || j.provider === provider))
+      .filter((j) => j.kind === kind && j.status === "done" && (!provider || j.provider === provider));
+  }
+
+  function fetchWarningHtml(p, kind, retry, provider = null) {
+    return sourceJobs(p, kind, provider)
       .map((job) => {
+        if (job.fetched !== 0) return "";
         const name = esc(providerName(job.provider));
-        const warn = job.fetched === 0
-          ? `<div class="st-warn" role="note"><p>${name} couldn't read the article — ${kind === "angles"
-              ? "its angles are based on the title and excerpt only"
-              : "the draft is based on the title and excerpt only"}.</p>${retry
-              ? `<button type="button" class="btn" data-action="retry" data-job="${job.id}"${off(false)}>Retry</button>`
-              : ""}</div>`
-          : "";
-        const summary = job.source_summary
-          ? `<div class="st-summary"><div class="st-label">What ${name} read</div><p>${esc(job.source_summary)}</p></div>`
-          : "";
-        return warn + summary;
+        return `<div class="st-warn" role="note"><p>${name} couldn't read the article — ${kind === "angles"
+          ? "its angles are based on the title and excerpt only"
+          : "the draft is based on the title and excerpt only"}.</p>${retry
+          ? `<button type="button" class="btn" data-action="retry" data-job="${job.id}"${off(false)}>Retry</button>`
+          : ""}</div>`;
       })
       .join("");
+  }
+
+  function readSummaryHtml(p, kind, provider = null) {
+    return sourceJobs(p, kind, provider)
+      .map((job) => {
+        if (!job.source_summary) return "";
+        const name = esc(providerName(job.provider));
+        return `<div class="st-summary"><div class="st-label">What ${name} read</div><p>${esc(job.source_summary)}</p></div>`;
+      })
+      .join("");
+  }
+
+  function sourceHtml(p, kind, retry, provider = null) {
+    return fetchWarningHtml(p, kind, retry, provider) + readSummaryHtml(p, kind, provider);
   }
 
   // ─── Idea and Angle: the note, post type, take and audience form ──────────
@@ -638,7 +651,7 @@
     // make the job fail on purpose.
     const writing = p.running_job?.kind === "draft" || p.running_job?.kind === "revise";
     const ro = writing ? " readonly" : "";
-    return `<div class="st-draft-grid">
+    return `${fetchWarningHtml(p, "draft", false)}<div class="st-draft-grid">
         <div>
           ${writing ? `<p class="st-hint st-busy" role="status">${esc(providerName(p.running_job.provider))} is writing… editing now would cancel it</p>` : ""}
           <label class="st-label" for="studioDraft">Draft</label>
@@ -672,7 +685,7 @@
       <details class="st-approved-angle">
         <summary>Approved angle</summary>
         <div class="st-box st-angle">${esc(p.angle ?? "")}</div>
-        ${sourceHtml(p, "draft", false)}
+        ${readSummaryHtml(p, "draft")}
       </details>
       <h3 class="st-section-title">Version history</h3>
       ${p.versions.length ? `<ul class="st-versions">${p.versions.map(versionHtml).join("")}</ul>` : `<p class="st-hint">No versions saved yet.</p>`}`;
