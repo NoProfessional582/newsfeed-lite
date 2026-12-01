@@ -109,6 +109,53 @@ const BODY_SELECTORS = [
   '[itemprop="articleBody"]', "#article-body", ".article-body", ".article__body", ".entry-content", ".post-content",
 ];
 
+const MIN_ARTICLE_TEXT = 100;
+const BLOCK_SELECTOR = "h1, h2, h3, h4, p, li, blockquote, pre";
+
+function parseReadable(document: Document): ReturnType<Readability["parse"]> {
+  try {
+    return new Readability(document.cloneNode(true) as Document, { charThreshold: 300 }).parse();
+  } catch {
+    return null;
+  }
+}
+
+/** Leaf block texts in document order, skipping author bios and nested-block duplicates. */
+function blockTexts(root: ParentNode, author: string | null): string[] {
+  const blocks: string[] = [];
+  for (const el of root.querySelectorAll(BLOCK_SELECTOR)) {
+    if (el.querySelector(BLOCK_SELECTOR)) continue;
+    const tag = el.tagName.toUpperCase();
+    const raw = el.textContent ?? "";
+    const text = tag === "PRE" ? raw.trim() : raw.replace(/\s+/g, " ").trim();
+    if (!text || looksLikeBio(text, author)) continue;
+    blocks.push(tag === "LI" ? `- ${text}` : text);
+  }
+  return blocks;
+}
+
+/**
+ * Extracts the readable main text of an HTML page as paragraphs separated by blank lines,
+ * or null when the page has no substantial article body.
+ */
+export function extractMainText(html: string): string | null {
+  const { document } = parseHTML(html);
+  const author = meta(document, "author", "article:author");
+  const article = parseReadable(document);
+  if (article?.content) {
+    const { document: body } = parseHTML(`<!doctype html><body>${article.content}</body>`);
+    const text = blockTexts(body, author).join("\n\n");
+    if (text.length >= MIN_ARTICLE_TEXT) return text;
+  }
+  for (const sel of BODY_SELECTORS) {
+    const el = document.querySelector(sel);
+    if (!el) continue;
+    const text = blockTexts(el, author).join("\n\n");
+    if (text.length >= MIN_ARTICLE_TEXT) return text;
+  }
+  return null;
+}
+
 /** First three substantial paragraphs of the article body. */
 function articleLead(document: Document, author: string | null): string | null {
   for (const sel of BODY_SELECTORS) {
@@ -116,16 +163,12 @@ function articleLead(document: Document, author: string | null): string | null {
     const paras = el ? paragraphs(el, author) : [];
     if (paras.length >= 2) return paras.slice(0, 3).join(" ");
   }
-  try {
-    const article = new Readability(document.cloneNode(true) as Document, { charThreshold: 300 }).parse();
-    if (!article?.content) return null;
-    const { document: body } = parseHTML(`<!doctype html><body>${article.content}</body>`);
-    const lead = paragraphs(body, author).slice(0, 3).join(" ");
-    const excerpt = article.excerpt && !looksLikeBio(article.excerpt, author) ? article.excerpt : null;
-    return lead || excerpt;
-  } catch {
-    return null;
-  }
+  const article = parseReadable(document);
+  if (!article?.content) return null;
+  const { document: body } = parseHTML(`<!doctype html><body>${article.content}</body>`);
+  const lead = paragraphs(body, author).slice(0, 3).join(" ");
+  const excerpt = article.excerpt && !looksLikeBio(article.excerpt, author) ? article.excerpt : null;
+  return lead || excerpt;
 }
 
 /**

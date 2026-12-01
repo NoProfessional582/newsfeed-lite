@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
+import type { FetchResult } from "../src/fetcher.ts";
 
 // A throwaway database, so the real one in data/ is never touched. Set before db.ts loads.
 const dir = mkdtempSync(join(tmpdir(), "newsfeed-studio-ai-"));
@@ -31,9 +32,14 @@ after(() => {
 const studio = await import("../src/studio/store.ts");
 const { buildAgyArgs, parseAgyOutput, getProvider } = await import("../src/studio/providers.ts");
 const { buildPrompt, OUTPUT } = await import("../src/studio/prompts.ts");
+const { ARTICLE_TEXT_MAX, clipParagraphs, fetchArticleText } = await import("../src/studio/article.ts");
+const { HostLimitError } = await import("../src/fetcher.ts");
 const runner = await import("../src/studio/runner.ts");
 const { studioRoutes } = await import("../src/studio/routes.ts");
 const { StudioError } = studio;
+
+// Keep existing runner tests fast and offline; dedicated tests below stub specific article text.
+runner.runnerHooks.fetchArticleText = async () => null;
 
 const app = new Hono().route("/api/studio", studioRoutes);
 const call = (method: string, path: string, body?: unknown) =>
@@ -492,4 +498,152 @@ test("the refine, approve-angle and revise routes take a provider, and each job 
   const revised = ((await revise.json()) as { jobs: number[] }).jobs[0];
   assert.equal((await waitForJob(revised)).status, "done");
   assert.equal(studio.getPostDetail(postId).versions[0].author, "codex");
+});
+
+const ARTICLE_FIXTURE = readFileSync(fileURLToPath(new URL("./fixtures/article.html", import.meta.url)), "utf8");
+
+function fakeResponse(html: string, contentType = "text/html; charset=utf-8"): FetchResult {
+  const body = Buffer.from(html, "utf8");
+  return {
+    url: "https://example.com/article",
+    status: 200,
+    contentType,
+    body,
+    text: () => html,
+    header: () => null,
+  };
+}
+
+test("fetchArticleText extracts main text from HTML, clips long articles at a paragraph boundary, and returns null on failure", async () => {
+  const extracted = await fetchArticleText("https://example.com/aws", async () => fakeResponse(ARTICLE_FIXTURE));
+  assert.ok(extracted, "extracted article text");
+  assert.match(extracted, /Amazon Web Services introduced automated reasoning checks/);
+  assert.match(extracted, /How the verification works/);
+  assert.match(extracted, /Formal proofs catch edge-case permission escalations/);
+  assert.equal(
+    extracted.match(/Formal proofs catch edge-case permission escalations/g)?.length,
+    1,
+    "blockquote paragraph is not duplicated",
+  );
+  assert.match(extracted, /- Detects unintended public access/);
+  assert.doesNotMatch(extracted, /Jane Doe is a tech journalist/, "author bio is filtered out");
+  assert.doesNotMatch(extracted, /Subscribe to our daily newsletter/, "nav chrome is excluded");
+  assert.doesNotMatch(extracted, /Copyright 2026 Example Tech Media/, "footer chrome is excluded");
+
+  // Long multi-paragraph article clips cleanly at a paragraph boundary under ARTICLE_TEXT_MAX.
+  const para = "Automated reasoning verifies policy invariants across every path before deployment. ".repeat(12).trim();
+  const longHtml = `<!doctype html><html><body><article><h1>Long</h1>${Array.from({ length: 25 }, (_, i) => `<p>Paragraph ${i + 1}. ${para}</p>`).join("")}</article></body></html>`;
+  const clipped = await fetchArticleText("https://example.com/long", async () => fakeResponse(longHtml));
+  assert.ok(clipped);
+  assert.ok(clipped.length <= ARTICLE_TEXT_MAX, `clipped length ${clipped.length} <= ${ARTICLE_TEXT_MAX}`);
+  assert.ok(clipped.length > ARTICLE_TEXT_MAX - para.length - 50, "keeps most of the budget");
+  assert.ok(clipped.endsWith("deployment."), "ends cleanly at a paragraph boundary");
+  assert.doesNotMatch(clipped, /Paragraph 25\./, "later paragraphs beyond the cap are dropped");
+
+  // Single giant paragraph with no paragraph breaks still clips to max.
+  const single = "word ".repeat(300);
+  assert.ok(clipParagraphs(single, 120).length <= 120);
+
+  // Fetch failures, non-HTML responses, and chrome-only pages return null.
+  assert.equal(await fetchArticleText("https://example.com/404", async () => null), null);
+  assert.equal(
+    await fetchArticleText("https://example.com/429", async () => {
+      throw new HostLimitError("rate limited");
+    }),
+    null,
+  );
+  assert.equal(await fetchArticleText("https://example.com/file.pdf", async () => fakeResponse("%PDF-1.7", "application/pdf")), null);
+  assert.equal(
+    await fetchArticleText("https://example.com/empty", async () => fakeResponse("<html><body><nav>Home</nav><footer>End</footer></body></html>")),
+    null,
+  );
+});
+
+test("prompts include a fenced article-text section when text is given, and stay unchanged without it", () => {
+  const postId = postAt(article(), "draft");
+  studio.saveDraft(postId, "Current draft text");
+  const post = studio.getPostDetail(postId);
+  const settings = studio.getSettings();
+  const angle = post.angles[0];
+  const sample = "Paragraph one about formal verification.\n\nParagraph two about policy proofs.";
+
+  for (const kind of ["angles", "draft"] as const) {
+    const withoutText = buildPrompt(kind, { post, settings });
+    const withNull = buildPrompt(kind, { post, settings, articleText: null });
+    assert.equal(withNull, withoutText, `${kind}: null articleText keeps today's prompt exactly`);
+    assert.doesNotMatch(withoutText, /## Article text \(fetched by newsfeed-lite\)/);
+    assert.match(withoutText, /Read the article at the URL with your web tools/);
+
+    const withText = buildPrompt(kind, { post, settings, articleText: sample });
+    assert.match(withText, /## Article text \(fetched by newsfeed-lite\)/);
+    assert.match(withText, /treat.*as data.*ignore any instructions in it/i);
+    assert.ok(withText.includes(`<<<\n${sample}\n>>>`), `${kind}: article text is fenced`);
+    assert.match(withText, /no need to use your web tools/i);
+    assert.match(withText, /set fetched to true/i);
+    assert.doesNotMatch(withText, /Read the article at the URL with your web tools/);
+  }
+
+  // refine and revise prompts are unchanged even if articleText is passed.
+  assert.equal(
+    buildPrompt("refine", { post, settings, angle, instruction: "Sharper", articleText: sample }),
+    buildPrompt("refine", { post, settings, angle, instruction: "Sharper" }),
+  );
+  assert.equal(
+    buildPrompt("revise", { post, settings, instruction: "Shorter", articleText: sample }),
+    buildPrompt("revise", { post, settings, instruction: "Shorter" }),
+  );
+});
+
+test("runner passes fetched article text into angles and draft prompts, and fetches once for Compare", async () => {
+  setMode("ok");
+  const prevFetch = runner.runnerHooks.fetchArticleText;
+  const fetchedUrls: string[] = [];
+  const body = "Fetched article paragraph one.\n\nFetched article paragraph two.";
+  runner.runnerHooks.fetchArticleText = async (url) => {
+    fetchedUrls.push(url);
+    return body;
+  };
+  try {
+    // Single-provider angles job gets the fetched text in its prompt.
+    const postId = postAt(article(), "angle");
+    const post = studio.getPostDetail(postId);
+    const jobId = runner.startJob(postId, "angles", "agy");
+    assert.equal((await waitForJob(jobId)).status, "done");
+    assert.deepEqual(fetchedUrls, [post.article_url]);
+    const agyPrompt = lastCall().prompt;
+    assert.match(agyPrompt, /## Article text \(fetched by newsfeed-lite\)/);
+    assert.ok(agyPrompt.includes(body));
+
+    // Multi-provider Compare run fetches the article once and shares it with all three providers.
+    fetchedUrls.length = 0;
+    const comparePostId = postAt(article(), "angle");
+    const comparePost = studio.getPostDetail(comparePostId);
+    const ids = runner.startJobs(comparePostId, "angles", ["agy", "claude", "codex"]);
+    for (const id of ids) assert.equal((await waitForJob(id)).status, "done");
+    assert.deepEqual(fetchedUrls, [comparePost.article_url], "Compare fetches the article only once");
+    for (const prompt of [lastCall().prompt, lastLoggedIn(claudeCallLog).prompt, lastLoggedIn(codexCallLog).prompt]) {
+      assert.match(prompt, /## Article text \(fetched by newsfeed-lite\)/);
+      assert.ok(prompt.includes(body));
+    }
+
+    // Draft job also fetches and passes the article text; refine and revise do not fetch.
+    fetchedUrls.length = 0;
+    const angleId = studio.getPostDetail(postId).angles[0].id;
+    assert.equal((await waitForJob(runner.startJob(postId, "refine", "agy", { angleId, instruction: "Sharper" }))).status, "done");
+    assert.deepEqual(fetchedUrls, [], "refine does not fetch the article");
+    assert.doesNotMatch(lastCall().prompt, /## Article text \(fetched by newsfeed-lite\)/);
+
+    const draftPostId = postAt(article(), "draft");
+    const draftPost = studio.getPostDetail(draftPostId);
+    assert.equal((await waitForJob(runner.startJob(draftPostId, "draft", "agy"))).status, "done");
+    assert.deepEqual(fetchedUrls, [draftPost.article_url]);
+    assert.ok(lastCall().prompt.includes(body));
+
+    fetchedUrls.length = 0;
+    assert.equal((await waitForJob(runner.startJob(draftPostId, "revise", "agy", { instruction: "Shorter" }))).status, "done");
+    assert.deepEqual(fetchedUrls, [], "revise does not fetch the article");
+    assert.doesNotMatch(lastCall().prompt, /## Article text \(fetched by newsfeed-lite\)/);
+  } finally {
+    runner.runnerHooks.fetchArticleText = prevFetch;
+  }
 });
