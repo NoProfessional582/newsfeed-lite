@@ -3,3 +3,5 @@ data/
 .claude/
 .local/*.log
 .local/*.pid
+
+test-results/
