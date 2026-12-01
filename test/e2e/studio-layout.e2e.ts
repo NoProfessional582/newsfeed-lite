@@ -171,6 +171,27 @@ try {
         const board = page.locator("#studioBoard");
         const phone = viewport.width <= 767;
         await expect(board.getByRole("region")).toHaveCount(phone ? 1 : stages.length);
+        for (const selector of ["#status", "#refresh", "#profileBtn", "#sourcesBtn"]) {
+          await expect(page.locator(selector)).toBeHidden();
+        }
+        if (!phone) {
+          const heights = await board.locator(".st-col").evaluateAll(columns => columns.map(column => column.getBoundingClientRect().height));
+          expect(Math.min(...heights)).toBeGreaterThanOrEqual(360);
+          expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
+        }
+        await expect(page.locator("#studioSettingsBtn")).toContainText("Settings");
+        await page.locator("#studioSettingsBtn").click();
+        const settings = page.locator("#studioSettingsDlg");
+        await expect(settings).toBeVisible();
+        await expect(settings.locator('[data-list="pillars"] textarea[data-desc]')).toBeVisible();
+        await expect(settings.locator('[data-list="audiences"] textarea[data-desc]')).toBeVisible();
+        if (!phone) expect(await settings.evaluate(dialog => dialog.getBoundingClientRect().width)).toBeGreaterThan(640);
+        await settings.locator("#studioSettingsClose").click();
+        await page.getByRole("button", { name: "Latest", exact: true }).click();
+        for (const selector of ["#status", "#refresh", "#profileBtn", "#sourcesBtn"]) {
+          await expect(page.locator(selector)).toBeVisible();
+        }
+        await page.getByRole("button", { name: "Studio", exact: true }).click();
 
         const modal = page.locator("dialog#studioModal");
         const modalBody = modal.locator("#studioModalBody");

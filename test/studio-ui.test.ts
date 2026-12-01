@@ -135,6 +135,7 @@ test("loads the board and opens and closes a post with the current and future ta
   await ui.showBoard();
   const column = ui.find('#studioBoard section[aria-label="Idea"]');
   assert.match(ui.find(`button[data-id="${id}"]`, column).textContent!, /An idea from the feed/);
+  assert.match(ui.find(`button[data-id="${id}"] .st-card-age`, column).textContent!, /flagged/);
   assert.equal(ui.modal.open, false);
   await ui.openPost(id);
   assert.equal(ui.find("#studioModalTitle a", ui.modal).textContent, "An idea from the feed ↗");
@@ -145,6 +146,16 @@ test("loads the board and opens and closes a post with the current and future ta
   for (const stage of ["angle", "draft", "approved", "posted"]) assert.ok(ui.tab(stage).disabled);
   ui.click("#studioModalClose", ui.modal);
   assert.equal(ui.modal.open, false);
+});
+
+test("Posted cards show their post date and keep the unreadable article marker", async () => {
+  const id = seedPost("A published post", "posted");
+  database.db.prepare("INSERT INTO studio_jobs (post_id, kind, provider, status, fetched) VALUES (?, 'angles', 'openai', 'done', 0)").run(id);
+  const ui = boot();
+  await ui.showBoard();
+  const age = ui.find(`#studioBoard button[data-id="${id}"] .st-card-age`);
+  assert.match(age.textContent!, /^posted /);
+  assert.ok(age.querySelector('[aria-label="Couldn\'t read the article"]'));
 });
 
 test("keyboard navigation wraps between enabled tabs and earlier stages are read-only", async t => {
@@ -251,6 +262,9 @@ test("saves settings through Studio and reloads the persisted values", async () 
   assert.ok(ui.settings.open);
   ui.find<HTMLTextAreaElement>("#setAbout", ui.settings).value = "I build tools for careful readers.";
   ui.find<HTMLInputElement>("#setDays", ui.settings).value = "42";
+  const pillarDescription = ui.find<HTMLTextAreaElement>('[data-list="pillars"] [data-desc]', ui.settings);
+  assert.equal(pillarDescription.tagName, "TEXTAREA");
+  pillarDescription.value = "Longer description that wraps across multiple lines.";
   ui.submitSettings();
   await setImmediate();
   assert.equal(ui.settings.open, false, ui.settings.querySelector("#setHint")?.textContent ?? "");
@@ -262,6 +276,18 @@ test("saves settings through Studio and reloads the persisted values", async () 
   assert.ok(ui.settings.open);
   assert.equal(ui.find<HTMLTextAreaElement>("#setAbout", ui.settings).value, "I build tools for careful readers.");
   assert.equal(ui.find<HTMLInputElement>("#setDays", ui.settings).value, "42");
+  assert.equal(ui.find<HTMLTextAreaElement>('[data-list="pillars"] [data-desc]', ui.settings).value, "Longer description that wraps across multiple lines.");
+});
+
+test("Studio header and board/settings layout rules match the responsive design", () => {
+  const { document } = parseHTML(html);
+  const css = [...document.querySelectorAll("style")].map(style => style.textContent).join("\n");
+  assert.match(css, /body\.studio-on #status, body\.studio-on #refresh, body\.studio-on #profileBtn, body\.studio-on #sourcesBtn \{ display: none !important; \}/);
+  assert.equal(document.querySelector("#studioSettingsBtn span")?.textContent, "Settings");
+  assert.equal(document.querySelector("#studioSettingsBtn")?.getAttribute("aria-label"), "Studio settings");
+  assert.match(css, /\.st-board \{[^}]*align-items: stretch/);
+  assert.match(css, /\.st-col \{[^}]*min-height: clamp\(360px, calc\(100vh - 210px\), 680px\)/);
+  assert.match(css, /dialog\.st-settings-dlg \{ width: min\(860px, 92vw\); \}/);
 });
 
 test("each active stage puts its forward actions in the footer once, after Delete and Back", async () => {
