@@ -1,5 +1,6 @@
 import { chromium, expect } from 'playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,20 +13,50 @@ let temporaryDir: string | undefined;
 let server: ChildProcess | undefined;
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 
+async function prepareDatabase(dataDir: string) {
+  if (existsSync('data/newsfeed.db')) {
+    const db = new DatabaseSync('data/newsfeed.db', { readOnly: true });
+    try {
+      db.exec(`VACUUM INTO '${join(dataDir, 'newsfeed.db').replaceAll("'", "''")}'`);
+    } finally {
+      db.close();
+    }
+    for (const name of ['models', 'images']) {
+      const original = resolve('data', name);
+      if (existsSync(original)) await symlink(original, join(dataDir, name), 'dir');
+    }
+    return;
+  }
+
+  process.env.NEWSFEED_DATA_DIR = dataDir;
+  const { db, insertArticle, insertSource, updateSource } = await import('../../src/db.ts');
+  try {
+    // Initialize the Studio schema, then leave the article unflagged for the feed walkthrough.
+    await import('../../src/studio/store.ts');
+    const source = insertSource('https://en.wikipedia.org/');
+    updateSource(source.id, { title: 'Wikipedia', enabled: 0 });
+    insertArticle({
+      source_id: source.id,
+      url: 'https://en.wikipedia.org/wiki/Raft_(algorithm)',
+      title: 'Raft (algorithm)',
+      excerpt: 'Raft is a consensus algorithm for distributed systems.',
+      image_path: null,
+      image_url: null,
+      author: null,
+      published_at: null,
+      categories: null,
+    });
+  } finally {
+    db.close();
+  }
+}
+
 await mkdir(shots, { recursive: true });
 try {
   if (!process.env.E2E_BASE_URL) {
     await mkdir('test-results', { recursive: true });
     temporaryDir = await mkdtemp(resolve('test-results/studio-data-'));
-    const db = new DatabaseSync('data/newsfeed.db', { readOnly: true });
-    try {
-      db.exec(`VACUUM INTO '${join(temporaryDir, 'newsfeed.db').replaceAll("'", "''")}'`);
-    } finally {
-      db.close();
-    }
-    for (const name of ['models', 'images']) {
-      await symlink(resolve('data', name), join(temporaryDir, name), 'dir');
-    }
+    await prepareDatabase(temporaryDir);
     // Avoid driving an unrelated server if the requested port is already in use.
     await new Promise<void>((resolve, reject) => {
       const probe = createServer();
