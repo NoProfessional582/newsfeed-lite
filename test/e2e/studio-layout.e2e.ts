@@ -14,7 +14,12 @@ const viewports = [
   { width: 1440, height: 900 },
   { width: 1920, height: 1080 },
   { width: 390, height: 844 },
+  { width: 360, height: 800 },
 ];
+// The forward action each active stage shows in the modal footer (Posted is the last stage).
+const footerAction: Record<string, string | undefined> = {
+  Idea: "generate", Angle: "approve-angle", Draft: "approve-draft", Approved: "mark-posted",
+};
 const stageTitle = (stage: string) => `Layout fixture: ${stage}`;
 
 async function seed(dataDir: string) {
@@ -101,6 +106,18 @@ async function assertInViewport(locator: Locator, { width, height }: { width: nu
   return box;
 }
 
+// The hue of a #rrggbb color, in degrees.
+function hue(hex: string) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.trim().slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  if (!d) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+
+const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 await mkdir(results, { recursive: true });
 const dataDir = await mkdtemp(fileURLToPath(new URL("studio-layout-", results)));
 let browser: Browser | undefined;
@@ -144,12 +161,20 @@ try {
         const page = await context.newPage();
         await page.goto(baseURL);
         await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+        const [danger, terracotta] = await page.evaluate(() => {
+          const style = getComputedStyle(document.documentElement);
+          return [style.getPropertyValue("--danger"), style.getPropertyValue("--terracotta")];
+        });
+        const hueGap = Math.abs(hue(danger) - hue(terracotta));
+        expect(Math.min(hueGap, 360 - hueGap)).toBeGreaterThanOrEqual(10);
         await page.getByRole("button", { name: "Studio", exact: true }).click();
         const board = page.locator("#studioBoard");
         const phone = viewport.width <= 767;
         await expect(board.getByRole("region")).toHaveCount(phone ? 1 : stages.length);
 
         const modal = page.locator("dialog#studioModal");
+        const modalBody = modal.locator("#studioModalBody");
+        const foot = modal.locator("#studioModalFoot");
         for (const stage of [...stages, "Archived"]) {
           if (stage === "Archived") {
             await page.getByRole("button", { name: "Archive", exact: true }).click();
@@ -169,6 +194,13 @@ try {
             await expect(modal.getByRole("tab", { name: stage, exact: true })).toHaveAttribute("aria-selected", "true");
           }
 
+          // Each post opens at the top, even after the previous one was scrolled to its end.
+          expect(await modalBody.evaluate(node => node.scrollTop)).toBe(0);
+          if (stage !== "Archived") await checkFooter(stage);
+          if (stage === "Idea") await checkToast();
+          if (stage === "Angle") await checkFieldWidths();
+          if (stage === "Posted") await checkReadonlyTabs();
+
           const box = await assertInViewport(modal, viewport);
           if (phone) {
             expect(box.width).toBeGreaterThanOrEqual(viewport.width - 1);
@@ -178,11 +210,64 @@ try {
             expect(Math.abs(box.x + box.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1);
             expect(Math.abs(box.y + box.height / 2 - viewport.height / 2)).toBeLessThanOrEqual(1);
           }
+          await modalBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
           const close = modal.getByRole("button", { name: "Close", exact: true });
           await assertInViewport(close, viewport);
           await close.click();
           await expect(modal).toBeHidden();
           await expect(card).toBeVisible();
+        }
+
+        // Delete is quiet; the stage's forward action is in the footer, once, above the fold.
+        async function checkFooter(stage: string) {
+          const del = foot.locator('.st-foot-left [data-action="delete"]');
+          await expect(del).toHaveClass(/\bbtn danger\b/);
+          await assertInViewport(del, viewport);
+          const action = footerAction[stage];
+          if (!action) return expect(foot.locator(".st-foot-right")).toHaveCount(0);
+          await expect(modal.locator(`[data-action="${action}"]`)).toHaveCount(1);
+          await assertInViewport(foot.locator(`.st-foot-right [data-action="${action}"]`), viewport);
+          expect(await foot.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          const tabs = modal.locator("#studioModalTabs");
+          expect(await tabs.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          const last = await assertInViewport(tabs.getByRole("tab").last(), viewport);
+          const strip = await tabs.boundingBox();
+          expect(last.x + last.width).toBeLessThanOrEqual(strip!.x + strip!.width + 1);
+          if (phone) expect(await tabs.getByRole("tab").last().evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        }
+
+        // A toast sits above the footer and lets clicks through, except on its own button.
+        async function checkToast() {
+          await foot.getByRole("button", { name: "Save", exact: true }).click();
+          const toast = page.locator("#toast");
+          await expect(toast).toBeVisible();
+          const toastBox = await toast.boundingBox();
+          const footBox = await foot.boundingBox();
+          expect(overlaps(toastBox!, footBox!)).toBe(false);
+          expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(footBox!.y + 1);
+          expect(await toast.evaluate(node => getComputedStyle(node).pointerEvents)).toBe("none");
+        }
+
+        // Provider pickers shrink to their content; the audience select stays wide, up to 360px.
+        async function checkFieldWidths() {
+          const provider = await foot.locator("#approveProvider").boundingBox();
+          expect(provider!.width).toBeLessThan(200);
+          const audience = await modal.locator("#studioAudience").boundingBox();
+          expect(audience!.width).toBeGreaterThan(280);
+          expect(audience!.width).toBeLessThanOrEqual(361);
+        }
+
+        // Earlier tabs show only Delete and Back, and nothing in the dialog can be edited.
+        async function checkReadonlyTabs() {
+          for (const earlier of stages.slice(0, -1)) {
+            await modal.getByRole("tab", { name: earlier, exact: true }).click();
+            await expect(modal.getByRole("tab", { name: earlier, exact: true })).toHaveAttribute("aria-selected", "true");
+            await expect(foot.locator(".st-foot-right")).toHaveCount(0);
+            await expect(foot.locator("[data-action]")).toHaveCount(2);
+            await expect(modal.locator("input:enabled:not([readonly]), textarea:enabled:not([readonly]), select:enabled")).toHaveCount(0);
+          }
+          await modal.getByRole("tab", { name: /^Posted/ }).click();
+          await expect(modal.getByRole("tab", { name: /^Posted/ })).toHaveAttribute("aria-selected", "true");
         }
         console.log(`PASS: Studio layout at ${viewport.width}×${viewport.height} (${colorScheme})`);
       } catch (error) {

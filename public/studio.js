@@ -43,6 +43,7 @@
   let column = "idea";   // the tab showing on phones
   let current = null;    // the post open in the modal (full detail)
   let activeTab = "idea"; // the stage tab currently shown in the modal
+  let lastModalView = null; // "<post id>:<tab or archived>" last drawn; a change scrolls the body back to the top
   let formType = null;   // Commentary or Experience on the form, until saved
   let picked = null;     // the angle chosen with "Use this"
   let pick = { provider: "agy", compare: false }; // the provider and Compare choice for generating angles
@@ -234,7 +235,7 @@
 
   // ─── Post modal: shared parts ─────────────────────────────────────────────
   const articleHead = (p) => `
-    <h2 id="studioModalTitle" class="st-article"><a href="${href(p.article_url)}" target="_blank" rel="noopener noreferrer">${esc(p.article_title)}</a></h2>
+    <h2 id="studioModalTitle" class="st-article"><a href="${href(p.article_url)}" target="_blank" rel="noopener noreferrer">${esc(p.article_title)}<span class="st-ext" aria-hidden="true"> ↗</span></a></h2>
     <p class="st-source">${esc(p.source_title || host(p.article_url))} · ${flaggedLine(p)}</p>`;
 
   const postedLink = (p) =>
@@ -243,10 +244,14 @@
   const copyButtons = (p) => `<button type="button" class="btn" data-action="copy-post">Copy post</button>
     <button type="button" class="btn" data-action="copy-first" ${p.first_comment ? "" : "disabled"}>Copy first comment</button>`;
 
-  // Back (after Idea) and Delete, fixed at the bottom of the modal for every active stage.
-  const footerHtml = (p) => `
-      <button type="button" class="btn destructive" data-action="delete">Delete</button>
+  // The bar fixed at the bottom of the modal: Delete and Back (after Idea) on the left, and on the
+  // post's current stage that stage's forward actions on the right. Each action exists only here.
+  function footerHtml(p) {
+    const left = `<button type="button" class="btn danger" data-action="delete">Delete</button>
       ${p.status === "idea" ? "" : `<button type="button" class="btn" data-action="back">Back</button>`}`;
+    const right = activeTab === p.status ? FOOT_ACTIONS[p.status](p) : "";
+    return `<div class="st-foot-left">${left}</div>${right ? `<div class="st-foot-right">${right}</div>` : ""}`;
+  }
 
   const READONLY_HINT = `<p class="st-hint st-readonly-hint">To change this, go Back to this stage.</p>`;
 
@@ -328,8 +333,8 @@
   }
 
   // ─── Idea and Angle: the note, post type, take and audience form ──────────
-  // `actions` are the buttons after Save.
-  function formHtml(p, actions = "") {
+  // `actions` are the controls under the form (Angle: Save; Idea: the provider picker).
+  function formHtml(p, actions) {
     const names = settings.audiences.map((a) => a.name);
     if (p.audience && !names.includes(p.audience)) names.push(p.audience);
     const options = names.map((n) => `<option value="${esc(n)}"${n === p.audience ? " selected" : ""}>${esc(n)}</option>`).join("");
@@ -346,10 +351,7 @@
       <label class="st-label" for="studioAudience">Audience</label>
       <select id="studioAudience" class="st-field"><option value="">Choose an audience</option>${options}</select>
       ${names.length ? "" : `<p class="st-hint">No audiences yet. Add some in Studio settings.</p>`}
-      <div class="st-actions">
-        <button type="button" class="btn" data-action="save-form">Save</button>
-        ${actions}
-      </div>
+      <div class="st-actions">${actions}</div>
     </div>`;
   }
 
@@ -412,7 +414,7 @@
 
   // Keeps the Generate button's words and the provider select in step with the picker.
   function syncGenerate() {
-    const btn = el("studioModalBody").querySelector('[data-action="generate"]');
+    const btn = el("studioModal").querySelector('[data-action="generate"]');
     if (btn) btn.textContent = generateText();
     const select = el("studioProvider");
     if (select) select.disabled = pick.compare;
@@ -436,10 +438,11 @@
     return startAi(`/posts/${current.id}/angles`, body);
   }
 
-  const ideaStage = (p) => formHtml(p, `
+  const ideaStage = (p) => formHtml(p, generatePickHtml());
+
+  const ideaActions = () => `<button type="button" class="btn" data-action="save-form">Save</button>
       <button type="button" class="btn" data-action="to-angle">Move to Angle</button>
-      ${generatePickHtml()}
-      <button type="button" class="btn primary" data-action="generate"${off(false)}>${esc(generateText())}</button>`);
+      <button type="button" class="btn primary" data-action="generate"${off(false)}>${esc(generateText())}</button>`;
 
   // ─── Angle ────────────────────────────────────────────────────────────────
   // Refined angles sit under their parent (parent_id), indented, with the instruction shown.
@@ -505,7 +508,7 @@
     } else {
       list = sourceHtml(p, "angles", true) + angleCardsHtml(p, groups[0].roots);
     }
-    return `${formHtml(p)}
+    return `${formHtml(p, `<button type="button" class="btn" data-action="save-form">Save</button>`)}
       <h3 class="st-section-title">Angles</h3>
       <div class="st-actions st-top">${generatePickHtml()}
         <button type="button" class="btn primary" data-action="generate"${off(false)}>${esc(generateText())}</button>
@@ -526,12 +529,14 @@
         <textarea id="approveText" class="st-field" rows="8" placeholder="Pick an angle above, then edit it here">${esc(chosen ? angleText(chosen) : "")}</textarea>
         <div id="studioSimilar" class="st-similar-slot">${similarHtml()}</div>
         <p class="st-hint">Approving locks the angle and moves the post to Draft.</p>
-        <div class="st-actions">
-          <button type="button" class="btn" data-action="approve-manual" data-needs-angle${off(!chosen)}>Approve, I'll write it</button>
-          <select id="approveProvider" class="st-field" aria-label="Provider for the draft"${off(false)}>${providerOptions(settings.provider)}</select>
-          <button type="button" id="approveAngleBtn" class="btn primary" data-action="approve-angle" data-needs-angle${off(!chosen)}>Approve and draft with ${esc(providerName(settings.provider))}</button>
-        </div>
       </div>`;
+  }
+
+  function angleActions(p) {
+    const chosen = p.angles.some((a) => a.id === picked);
+    return `<button type="button" class="btn" data-action="approve-manual" data-needs-angle${off(!chosen)}>Approve, I'll write it</button>
+      <select id="approveProvider" class="st-field" aria-label="Provider for the draft"${off(false)}>${providerOptions(settings.provider)}</select>
+      <button type="button" id="approveAngleBtn" class="btn primary" data-action="approve-angle" data-needs-angle${off(!chosen)}>Approve and draft with ${esc(providerName(settings.provider))}</button>`;
   }
 
   // The warning for the picked angle: a close approved or posted post. It never blocks approval.
@@ -570,12 +575,12 @@
     el("approveText").value = a ? angleText(a) : "";
     if (el("studioSimilar")) el("studioSimilar").innerHTML = "";
     checkSimilar(id);
-    for (const card of el("studioModalBody").querySelectorAll("[data-angle-card]")) {
+    for (const card of el("studioModal").querySelectorAll("[data-angle-card]")) {
       const on = Number(card.dataset.angleCard) === id;
       card.classList.toggle("is-picked", on);
       card.querySelector("[data-action='use-angle']").setAttribute("aria-pressed", String(on));
     }
-    for (const b of el("studioModalBody").querySelectorAll("[data-needs-angle]")) b.disabled = !a || busy();
+    for (const b of el("studioModal").querySelectorAll("[data-needs-angle]")) b.disabled = !a || busy();
   }
 
   function addManual() {
@@ -646,10 +651,12 @@
     </li>`;
   }
 
+  // While the draft or a revision is being written, the editor is read-only: an edit would
+  // make the job fail on purpose.
+  const isWriting = (p) => p.running_job?.kind === "draft" || p.running_job?.kind === "revise";
+
   function draftStage(p) {
-    // While the draft or a revision is being written, the editor is read-only: an edit would
-    // make the job fail on purpose.
-    const writing = p.running_job?.kind === "draft" || p.running_job?.kind === "revise";
+    const writing = isWriting(p);
     const ro = writing ? " readonly" : "";
     return `${fetchWarningHtml(p, "draft", false)}<div class="st-draft-grid">
         <div>
@@ -669,10 +676,6 @@
           <div class="st-preview" id="studioPreview"></div>
         </div>
       </div>
-      <div class="st-actions">
-        <button type="button" class="btn" data-action="save-version"${off(writing)}>Save version</button>
-        <button type="button" class="btn primary" id="approveDraftBtn" data-action="approve-draft"${off(writing)}>Approve draft</button>
-      </div>
       <div class="st-revise">
         <h3 class="st-section-title">Revise</h3>
         <label class="st-label" for="reviseText">What should change?</label>
@@ -690,6 +693,9 @@
       <h3 class="st-section-title">Version history</h3>
       ${p.versions.length ? `<ul class="st-versions">${p.versions.map(versionHtml).join("")}</ul>` : `<p class="st-hint">No versions saved yet.</p>`}`;
   }
+
+  const draftActions = (p) => `<button type="button" class="btn" data-action="save-version"${off(isWriting(p))}>Save version</button>
+      <button type="button" class="btn primary" id="approveDraftBtn" data-action="approve-draft"${off(isWriting(p))}>Approve draft</button>`;
 
   function startRevise(instruction, provider) {
     return startAi(`/posts/${current.id}/revise`, { instruction, provider });
@@ -755,8 +761,7 @@
       <div class="st-actions">${copyButtons(p)}</div>
       ${positionsHtml(p)}
       <label class="st-label" for="postedUrl">LinkedIn link <span>(optional, once it's live)</span></label>
-      <input id="postedUrl" class="st-field" type="url" placeholder="https://www.linkedin.com/posts/...">
-      <div class="st-actions"><button type="button" class="btn primary" data-action="mark-posted">Mark as posted</button></div>`;
+      <input id="postedUrl" class="st-field" type="url" placeholder="https://www.linkedin.com/posts/...">`;
   }
 
   function postedStage(p) {
@@ -810,6 +815,14 @@
   }
 
   const STAGE_HTML = { idea: ideaStage, angle: angleStage, draft: draftStage, approved: approvedStage, posted: postedStage };
+  // Posted is the last stage, so it has no forward action.
+  const FOOT_ACTIONS = {
+    idea: ideaActions,
+    angle: angleActions,
+    draft: draftActions,
+    approved: () => `<button type="button" class="btn primary" data-action="mark-posted">Mark as posted</button>`,
+    posted: () => "",
+  };
 
   // ─── Earlier stages: read-only summaries (no inputs or action buttons) ────
   function ideaReadonly(p) {
@@ -1039,7 +1052,6 @@
     if (!(await flushDraft())) return;
     activeTab = nextTab;
     renderModal();
-    el("studioModalBody").scrollTop = 0;
     if (focus) el(`st-tab-${activeTab}`)?.focus();
   }
 
@@ -1072,6 +1084,12 @@
         bodyEl.innerHTML = READONLY_HTML[activeTab](p);
       }
     }
+    // A new post or stage starts at the top; redraws of the same stage keep the scroll position.
+    const view = `${p.id}:${p.archived_at ? "archived" : activeTab}`;
+    if (view !== lastModalView) {
+      lastModalView = view;
+      bodyEl.scrollTop = 0;
+    }
     syncPolling();
   }
 
@@ -1089,8 +1107,9 @@
     similar = null;
     pick = { provider: settings.provider, compare: false };
     renderModal();
-    el("studioModalBody").scrollTop = 0;
     if (!el("studioModal").open) el("studioModal").showModal();
+    // A closed dialog has no layout, so the reset in renderModal() may not stick until it's shown.
+    el("studioModalBody").scrollTop = 0;
     syncPolling();
   }
 
@@ -1154,6 +1173,7 @@
     if (el("studioModal").open) return;
     flushDraft();
     current = null;
+    lastModalView = null;
     syncPolling();
   }
 
@@ -1358,7 +1378,7 @@
 
   // The pickers: the provider and Compare for generating angles, and the approve and revise providers,
   // whose buttons say which provider they'll use.
-  el("studioModalBody").addEventListener("change", (e) => {
+  el("studioModal").addEventListener("change", (e) => {
     const id = e.target.id;
     if (id === "studioProvider") pick.provider = e.target.value;
     else if (id === "studioCompare") pick.compare = e.target.checked;
