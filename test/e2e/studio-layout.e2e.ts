@@ -216,7 +216,7 @@ try {
           if (stage === "Archived") {
             await expect(modal.getByRole("tablist")).toBeHidden();
           } else {
-            await expect(modal.getByRole("tab", { name: new RegExp(`^${stage}(?:•)?$`) })).toHaveAttribute("aria-selected", "true");
+            await expect(modal.getByRole("tab", { name: stage, exact: true })).toHaveAttribute("aria-selected", "true");
           }
 
           // Each post opens at the top, even after the previous one was scrolled to its end.
