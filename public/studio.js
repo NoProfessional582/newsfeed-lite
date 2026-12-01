@@ -1,11 +1,12 @@
 // Studio: flagged articles become LinkedIn posts, moving across a board (Idea, Angle, Draft, Approved,
-// Posted). This file is the board, the detail drawer, the archive, the AI jobs (angles, refine, draft,
+// Posted). This file is the board, the post modal, the archive, the AI jobs (angles, refine, draft,
 // revise) and settings. It uses app.js's esc, href, host, toast and ask.
 (() => {
   const DAY = 86400e3;
   const FADE_AFTER = 14 * DAY;   // idea and angle cards older than this are faded
   const PREVIEW_CHARS = 210;     // LinkedIn shows this much before "…see more"
   const STAGES = [["idea", "Idea"], ["angle", "Angle"], ["draft", "Draft"], ["approved", "Approved"], ["posted", "Posted"]];
+  const STAGE_KEYS = STAGES.map(([key]) => key);
   const STAGE_TITLE = { idea: "Idea", angle: "Angle", draft: "Draft", approved: "Approved", posted: "Posted" };
   const TYPE_LABEL = { commentary: "Commentary", experience: "Experience" };
   const QUESTION = {
@@ -19,10 +20,11 @@
   const KIND_FAILED = { angles: "find angles", refine: "refine the angle", draft: "write the draft", revise: "revise the draft", positions: "check About me" };
   // The job kinds a stage shows failures for.
   const STAGE_KINDS = { angle: ["angles", "refine"], draft: ["draft", "revise"] };
-  const DRAWER_POLL_MS = 2000;
+  const MODAL_POLL_MS = 2000;
   const BOARD_POLL_MS = 5000;
 
   const el = (id) => document.getElementById(id);
+  const stageIndex = (status) => STAGE_KEYS.indexOf(status);
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const dateLabel = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   const providerName = (p) => PROVIDER_NAME[p] ?? p;
@@ -39,7 +41,8 @@
   let posts = [];        // what the board or the archive shows, as last loaded
   let mode = "board";    // "board" or "archive"
   let column = "idea";   // the tab showing on phones
-  let current = null;    // the post open in the drawer (full detail)
+  let current = null;    // the post open in the modal (full detail)
+  let activeTab = "idea"; // the stage tab currently shown in the modal
   let formType = null;   // Commentary or Experience on the form, until saved
   let picked = null;     // the angle chosen with "Use this"
   let pick = { provider: "agy", compare: false }; // the provider and Compare choice for generating angles
@@ -50,7 +53,7 @@
   let searchSeq = 0;     // numbers searches, so a slow answer never replaces a newer one
   let searchTimer = null;
   let similar = null;    // { angleId, post } when the picked angle is close to a post posted about before
-  let drawerPoll = null; // timers for the drawer's job poll, the board's poll and the elapsed clock
+  let modalPoll = null;  // timers for the modal's job poll, the board's poll and the elapsed clock
   let boardPoll = null;
   let clock = null;
 
@@ -218,9 +221,9 @@
     await loadBoard();
   }
 
-  // ─── Detail drawer: shared parts ──────────────────────────────────────────
+  // ─── Post modal: shared parts ─────────────────────────────────────────────
   const articleHead = (p) => `
-    <p class="st-article"><a href="${href(p.article_url)}" target="_blank" rel="noopener noreferrer">${esc(p.article_title)}</a></p>
+    <h2 id="studioModalTitle" class="st-article"><a href="${href(p.article_url)}" target="_blank" rel="noopener noreferrer">${esc(p.article_title)}</a></h2>
     <p class="st-source">${esc(p.source_title || host(p.article_url))} · ${flaggedLine(p)}</p>`;
 
   const postedLink = (p) =>
@@ -229,11 +232,12 @@
   const copyButtons = (p) => `<button type="button" class="btn" data-action="copy-post">Copy post</button>
     <button type="button" class="btn" data-action="copy-first" ${p.first_comment ? "" : "disabled"}>Copy first comment</button>`;
 
-  // Back (after Idea) and Delete, on every stage that isn't archived.
-  const footerHtml = (p) => `<div class="st-actions st-foot">
+  // Back (after Idea) and Delete, fixed at the bottom of the modal for every active stage.
+  const footerHtml = (p) => `
       <button type="button" class="btn destructive" data-action="delete">Delete</button>
-      ${p.status === "idea" ? "" : `<button type="button" class="btn" data-action="back">Back</button>`}
-    </div>`;
+      ${p.status === "idea" ? "" : `<button type="button" class="btn" data-action="back">Back</button>`}`;
+
+  const READONLY_HINT = `<p class="st-hint st-readonly-hint">To change this, go Back to this stage.</p>`;
 
   // A job's spinner line, with an elapsed timer counted from its start.
   function spinnerLine(job) {
@@ -303,20 +307,21 @@
     const types = Object.entries(TYPE_LABEL)
       .map(([t, label]) => `<button type="button" data-type="${t}" aria-pressed="${t === formType}">${label}</button>`)
       .join("");
-    return `
+    return `<div class="st-form">
       <label class="st-label" for="studioNote">Note <span>(optional)</span></label>
-      <textarea id="studioNote" class="st-field" rows="3" maxlength="2000" placeholder="What caught your eye, or the point you'd want to make">${esc(p.note ?? "")}</textarea>
+      <textarea id="studioNote" class="st-field" rows="5" maxlength="2000" placeholder="What caught your eye, or the point you'd want to make">${esc(p.note ?? "")}</textarea>
       <div class="st-label">Post type</div>
       <div class="seg" role="group" aria-label="Post type">${types}</div>
       <label class="st-label" id="studioQuestion" for="studioTake">${QUESTION[formType]}</label>
-      <textarea id="studioTake" class="st-field" rows="4" maxlength="2000">${esc(p.take ?? "")}</textarea>
+      <textarea id="studioTake" class="st-field" rows="7" maxlength="2000">${esc(p.take ?? "")}</textarea>
       <label class="st-label" for="studioAudience">Audience</label>
       <select id="studioAudience" class="st-field"><option value="">Choose an audience</option>${options}</select>
       ${names.length ? "" : `<p class="st-hint">No audiences yet. Add some in Studio settings.</p>`}
       <div class="st-actions">
         <button type="button" class="btn" data-action="save-form">Save</button>
         ${actions}
-      </div>`;
+      </div>
+    </div>`;
   }
 
   function readForm() {
@@ -338,7 +343,7 @@
 
   function chooseType(t) {
     formType = t;
-    for (const b of el("studioDrawerBody").querySelectorAll("[data-type]")) b.setAttribute("aria-pressed", String(b.dataset.type === t));
+    for (const b of el("studioModalBody").querySelectorAll("[data-type]")) b.setAttribute("aria-pressed", String(b.dataset.type === t));
     el("studioQuestion").textContent = QUESTION[t];
   }
 
@@ -378,7 +383,7 @@
 
   // Keeps the Generate button's words and the provider select in step with the picker.
   function syncGenerate() {
-    const btn = el("studioDrawerBody").querySelector('[data-action="generate"]');
+    const btn = el("studioModalBody").querySelector('[data-action="generate"]');
     if (btn) btn.textContent = generateText();
     const select = el("studioProvider");
     if (select) select.disabled = pick.compare;
@@ -419,15 +424,17 @@
       .map((provider) => ({ provider, roots: roots.filter((a) => a.provider === provider) }));
   }
 
-  function angleTree(p, parentId, depth) {
+  function angleTree(p, parentId, depth, cardFn = angleCardHtml) {
     return p.angles
       .filter((a) => (a.parent_id ?? null) === parentId)
-      .map((a) => angleCardHtml(a, depth) + angleTree(p, a.id, depth + 1))
+      .map((a) => cardFn(a, depth) + angleTree(p, a.id, depth + 1, cardFn))
       .join("");
   }
 
-  // The cards for one provider's top-level angles, each followed by its refinements.
-  const angleCardsHtml = (p, roots) => roots.map((a) => angleCardHtml(a, 0) + angleTree(p, a.id, 1)).join("");
+  // The cards for one provider's top-level angles in a multi-column grid, each root grouped with its refinements.
+  const angleCardsHtml = (p, roots, cardFn = angleCardHtml) => `<div class="st-angle-grid">${roots
+    .map((a) => `<div class="st-angle-branch">${cardFn(a, 0) + angleTree(p, a.id, 1, cardFn)}</div>`)
+    .join("")}</div>`;
 
   function angleCardHtml(a, depth) {
     const on = a.id === picked;
@@ -475,22 +482,26 @@
         <button type="button" class="btn primary" data-action="generate"${off(false)}>${esc(generateText())}</button>
       </div>
       ${list}
-      <h3 class="st-section-title">Write my own angle</h3>
-      <label class="st-label" for="manualTitle">Title</label>
-      <input id="manualTitle" class="st-field" type="text" maxlength="300">
-      <label class="st-label" for="manualHook">Hook <span>(the opening line or two)</span></label>
-      <textarea id="manualHook" class="st-field" rows="2" maxlength="1000"></textarea>
-      <label class="st-label" for="manualOutline">Outline <span>(two to four points)</span></label>
-      <textarea id="manualOutline" class="st-field" rows="4" maxlength="2000"></textarea>
-      <div class="st-actions"><button type="button" class="btn" data-action="add-angle">Add angle</button></div>
-      <h3 class="st-section-title">Approve angle</h3>
-      <textarea id="approveText" class="st-field" rows="7" placeholder="Pick an angle above, then edit it here">${esc(chosen ? angleText(chosen) : "")}</textarea>
-      <div id="studioSimilar" class="st-similar-slot">${similarHtml()}</div>
-      <p class="st-hint">Approving locks the angle and moves the post to Draft.</p>
-      <div class="st-actions">
-        <button type="button" class="btn" data-action="approve-manual" data-needs-angle${off(!chosen)}>Approve, I'll write it</button>
-        <select id="approveProvider" class="st-field" aria-label="Provider for the draft"${off(false)}>${providerOptions(settings.provider)}</select>
-        <button type="button" id="approveAngleBtn" class="btn primary" data-action="approve-angle" data-needs-angle${off(!chosen)}>Approve and draft with ${esc(providerName(settings.provider))}</button>
+      <div class="st-manual-angle">
+        <h3 class="st-section-title">Write my own angle</h3>
+        <label class="st-label" for="manualTitle">Title</label>
+        <input id="manualTitle" class="st-field" type="text" maxlength="300">
+        <label class="st-label" for="manualHook">Hook <span>(the opening line or two)</span></label>
+        <textarea id="manualHook" class="st-field" rows="2" maxlength="1000"></textarea>
+        <label class="st-label" for="manualOutline">Outline <span>(two to four points)</span></label>
+        <textarea id="manualOutline" class="st-field" rows="4" maxlength="2000"></textarea>
+        <div class="st-actions"><button type="button" class="btn" data-action="add-angle">Add angle</button></div>
+      </div>
+      <div class="st-approve-angle">
+        <h3 class="st-section-title">Approve angle</h3>
+        <textarea id="approveText" class="st-field" rows="8" placeholder="Pick an angle above, then edit it here">${esc(chosen ? angleText(chosen) : "")}</textarea>
+        <div id="studioSimilar" class="st-similar-slot">${similarHtml()}</div>
+        <p class="st-hint">Approving locks the angle and moves the post to Draft.</p>
+        <div class="st-actions">
+          <button type="button" class="btn" data-action="approve-manual" data-needs-angle${off(!chosen)}>Approve, I'll write it</button>
+          <select id="approveProvider" class="st-field" aria-label="Provider for the draft"${off(false)}>${providerOptions(settings.provider)}</select>
+          <button type="button" id="approveAngleBtn" class="btn primary" data-action="approve-angle" data-needs-angle${off(!chosen)}>Approve and draft with ${esc(providerName(settings.provider))}</button>
+        </div>
       </div>`;
   }
 
@@ -530,12 +541,12 @@
     el("approveText").value = a ? angleText(a) : "";
     if (el("studioSimilar")) el("studioSimilar").innerHTML = "";
     checkSimilar(id);
-    for (const card of el("studioDrawerBody").querySelectorAll("[data-angle-card]")) {
+    for (const card of el("studioModalBody").querySelectorAll("[data-angle-card]")) {
       const on = Number(card.dataset.angleCard) === id;
       card.classList.toggle("is-picked", on);
       card.querySelector("[data-action='use-angle']").setAttribute("aria-pressed", String(on));
     }
-    for (const b of el("studioDrawerBody").querySelectorAll("[data-needs-angle]")) b.disabled = !a || busy();
+    for (const b of el("studioModalBody").querySelectorAll("[data-needs-angle]")) b.disabled = !a || busy();
   }
 
   function addManual() {
@@ -555,10 +566,10 @@
   }
 
   function refineAngle(angleId) {
-    const box = el("studioDrawerBody").querySelector(`[data-refine="${angleId}"]`);
+    const box = el("studioModalBody").querySelector(`[data-refine="${angleId}"]`);
     const instruction = box?.value.trim() ?? "";
     if (!instruction) return toast("Say what to change first.", null, "err");
-    const provider = el("studioDrawerBody").querySelector(`[data-refine-provider="${angleId}"]`)?.value ?? settings.provider;
+    const provider = el("studioModalBody").querySelector(`[data-refine-provider="${angleId}"]`)?.value ?? settings.provider;
     return startRefine(angleId, instruction, provider);
   }
 
@@ -636,12 +647,14 @@
         <button type="button" class="btn" data-action="save-version"${off(writing)}>Save version</button>
         <button type="button" class="btn primary" id="approveDraftBtn" data-action="approve-draft"${off(writing)}>Approve draft</button>
       </div>
-      <h3 class="st-section-title">Revise</h3>
-      <label class="st-label" for="reviseText">What should change?</label>
-      <textarea id="reviseText" class="st-field" rows="3" maxlength="1000" placeholder="e.g. a shorter hook, or cut the second paragraph"${off(false)}></textarea>
-      <div class="st-actions">
-        <select id="reviseProvider" class="st-field" aria-label="Provider for the revision"${off(false)}>${providerOptions(settings.provider)}</select>
-        <button type="button" id="reviseBtn" class="btn" data-action="revise"${off(false)}>Revise with ${esc(providerName(settings.provider))}</button>
+      <div class="st-revise">
+        <h3 class="st-section-title">Revise</h3>
+        <label class="st-label" for="reviseText">What should change?</label>
+        <textarea id="reviseText" class="st-field" rows="3" maxlength="1000" placeholder="e.g. a shorter hook, or cut the second paragraph"${off(false)}></textarea>
+        <div class="st-actions">
+          <select id="reviseProvider" class="st-field" aria-label="Provider for the revision"${off(false)}>${providerOptions(settings.provider)}</select>
+          <button type="button" id="reviseBtn" class="btn" data-action="revise"${off(false)}>Revise with ${esc(providerName(settings.provider))}</button>
+        </div>
       </div>
       <h3 class="st-section-title">Version history</h3>
       ${p.versions.length ? `<ul class="st-versions">${p.versions.map(versionHtml).join("")}</ul>` : `<p class="st-hint">No versions saved yet.</p>`}`;
@@ -767,10 +780,97 @@
 
   const STAGE_HTML = { idea: ideaStage, angle: angleStage, draft: draftStage, approved: approvedStage, posted: postedStage };
 
+  // ─── Earlier stages: read-only summaries (no inputs or action buttons) ────
+  function ideaReadonly(p) {
+    const chips = [p.type && TYPE_LABEL[p.type], p.audience]
+      .filter(Boolean)
+      .map((c) => `<span class="st-chip">${esc(c)}</span>`)
+      .join("");
+    return `${READONLY_HINT}
+      ${chips ? `<div class="st-label">Post type &amp; audience</div><div class="st-chips">${chips}</div>` : ""}
+      <div class="st-label">Note</div>
+      ${p.note ? `<div class="st-box st-post">${esc(p.note)}</div>` : `<p class="st-hint">No note.</p>`}
+      <div class="st-label">${esc(QUESTION[p.type] ?? "Take")}</div>
+      ${p.take ? `<div class="st-box st-post">${esc(p.take)}</div>` : `<p class="st-hint">No take written.</p>`}`;
+  }
+
+  function readonlyAngleCardHtml(a, depth) {
+    const from = a.provider === "manual" ? "Written by you" : providerLabel(a.provider, a.model);
+    const indent = depth > 0 ? ` st-depth-${Math.min(depth, 3)}` : "";
+    return `<div class="st-angle-card is-muted${indent}">
+      <div class="st-angle-head">
+        <div><strong>${esc(a.title)}</strong> <span class="st-card-age">${esc(from)}</span></div>
+      </div>
+      ${a.instruction ? `<p class="st-refined">Refined: “${esc(a.instruction)}”</p>` : ""}
+      <p class="st-angle-hook">${esc(a.hook)}</p>
+      <p class="st-angle-outline">${esc(a.outline)}</p>
+    </div>`;
+  }
+
+  function angleReadonly(p) {
+    let others = "";
+    if (p.angles?.length) {
+      const groups = angleGroups(p);
+      const cards = groups.length > 1
+        ? groups
+          .map((g) => {
+            const title = g.provider === "manual" ? "Written by you" : providerLabel(g.provider, g.roots[0].model);
+            return `<section class="st-group"><h4 class="st-group-title">${esc(title)}</h4>${angleCardsHtml(p, g.roots, readonlyAngleCardHtml)}</section>`;
+          })
+          .join("")
+        : angleCardsHtml(p, groups[0].roots, readonlyAngleCardHtml);
+      others = `<details class="st-other-angles">
+        <summary>Other angles (${p.angles.length})</summary>
+        ${cards}
+      </details>`;
+    }
+    return `${READONLY_HINT}
+      <div class="st-label">Approved angle</div>
+      ${p.angle ? `<div class="st-box st-angle">${esc(p.angle)}</div>` : `<p class="st-hint">No approved angle.</p>`}
+      ${others}`;
+  }
+
+  function readonlyVersionHtml(v) {
+    const when = new Date(v.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const snippet = v.text.length > 160 ? `${v.text.slice(0, 160)}…` : v.text;
+    return `<li class="st-version">
+      <div class="st-version-head"><span>${esc(v.author === "you" ? "You" : v.author)} · ${esc(when)}</span></div>
+      <p>${esc(snippet)}</p>
+    </li>`;
+  }
+
+  function draftReadonly(p) {
+    const tags = p.hashtags?.length
+      ? `<div class="st-label">Hashtags</div><div class="st-chips">${p.hashtags.map((t) => `<span class="st-chip">#${esc(t)}</span>`).join("")}</div>`
+      : "";
+    const comment = p.first_comment
+      ? `<div class="st-label">First comment</div><div class="st-box st-post">${esc(p.first_comment)}</div>`
+      : "";
+    const versions = p.versions?.length
+      ? `<h3 class="st-section-title">Version history</h3><ul class="st-versions">${p.versions.map(readonlyVersionHtml).join("")}</ul>`
+      : "";
+    return `${READONLY_HINT}
+      <div class="st-label">Draft</div>
+      ${p.draft ? `<div class="st-box st-post">${esc(p.draft)}</div>` : `<p class="st-hint">No draft text.</p>`}
+      ${tags}
+      ${comment}
+      ${versions}`;
+  }
+
+  function approvedReadonly(p) {
+    return `${READONLY_HINT}
+      ${p.draft_approved_at ? `<p class="st-source">Approved ${dateLabel(p.draft_approved_at)}</p>` : ""}
+      <div class="st-label">The post</div>
+      <div class="st-box st-post">${esc(postText(p))}</div>
+      ${p.first_comment ? `<div class="st-label">First comment</div><div class="st-box st-post">${esc(p.first_comment)}</div>` : ""}`;
+  }
+
+  const READONLY_HTML = { idea: ideaReadonly, angle: angleReadonly, draft: draftReadonly, approved: approvedReadonly };
+
   // ─── AI jobs: start, poll, finish ─────────────────────────────────────────
   // Starts a job on the open post. The routes answer with job ids, not the post, so the detail is
   // fetched again. A 409 (a job already running, or the post moved) shows the server's message, and
-  // the drawer reloads so it matches the server.
+  // the modal reloads so it matches the server.
   async function startAi(path, body) {
     if (!(await flushDraft())) return false;
     try {
@@ -799,7 +899,7 @@
     }
   }
 
-  // Shows a finished job's failure as a toast, with Retry. The inline block in the drawer stays.
+  // Shows a finished job's failure as a toast, with Retry. The inline block in the modal stays.
   // Positions fail quietly: their suggestions just don't appear.
   function announceFinish(job, detail) {
     if (job.kind === "positions") return;
@@ -809,7 +909,7 @@
       () => retryJob(job.id), "err", "Retry");
   }
 
-  // Fetches the open post again and redraws the drawer.
+  // Fetches the open post again and redraws the modal on its current stage.
   async function reloadCurrent() {
     const id = current?.id;
     if (!id) return;
@@ -817,31 +917,32 @@
       const fresh = await api(`/posts/${id}`);
       if (current?.id === id) {
         current = fresh;
-        renderDrawer();
+        activeTab = fresh.status;
+        renderModal();
       }
     } catch {
       // The next poll or action tries again.
     }
   }
 
-  // Polling: the drawer every 2 s while its post has a job, the board every 5 s while any card does,
+  // Polling: the modal every 2 s while its post has a job, the board every 5 s while any card does,
   // and a one-second clock for the elapsed timers. Each piece starts and stops from this one place.
   function syncPolling() {
-    const drawerRunning = !!current?.running_job && el("studioDrawer").open;
+    const modalRunning = !!current?.running_job && el("studioModal").open;
     const boardRunning = viewOn() && mode === "board" && posts.some((p) => p.running_job);
-    if (drawerRunning && !drawerPoll) drawerPoll = setTimeout(pollDrawer, DRAWER_POLL_MS);
-    if (!drawerRunning && drawerPoll) { clearTimeout(drawerPoll); drawerPoll = null; }
+    if (modalRunning && !modalPoll) modalPoll = setTimeout(pollModal, MODAL_POLL_MS);
+    if (!modalRunning && modalPoll) { clearTimeout(modalPoll); modalPoll = null; }
     if (boardRunning && !boardPoll) boardPoll = setTimeout(pollBoard, BOARD_POLL_MS);
     if (!boardRunning && boardPoll) { clearTimeout(boardPoll); boardPoll = null; }
-    if ((drawerRunning || boardRunning) && !clock) clock = setInterval(tickClock, 1000);
-    if (!drawerRunning && !boardRunning && clock) { clearInterval(clock); clock = null; }
+    if ((modalRunning || boardRunning) && !clock) clock = setInterval(tickClock, 1000);
+    if (!modalRunning && !boardRunning && clock) { clearInterval(clock); clock = null; }
   }
 
   function stopPolling() {
-    clearTimeout(drawerPoll);
+    clearTimeout(modalPoll);
     clearTimeout(boardPoll);
     clearInterval(clock);
-    drawerPoll = null;
+    modalPoll = null;
     boardPoll = null;
     clock = null;
   }
@@ -850,10 +951,10 @@
     for (const n of document.querySelectorAll("[data-since]")) n.textContent = elapsedSince(n.dataset.since);
   }
 
-  async function pollDrawer() {
-    drawerPoll = null;
+  async function pollModal() {
+    modalPoll = null;
     const id = current?.id;
-    if (!id || !el("studioDrawer").open) return syncPolling();
+    if (!id || !el("studioModal").open) return syncPolling();
     let fresh;
     try {
       fresh = await api(`/posts/${id}`);
@@ -867,7 +968,8 @@
     const finished = was.filter((j) => !now.some((r) => r.id === j.id));
     if (finished.length) {
       // Jobs finished: redraw with their results, say so if one failed, and refresh the board.
-      renderDrawer();
+      activeTab = fresh.status;
+      renderModal();
       for (const job of finished) announceFinish(job, fresh);
       loadBoard();
       return;
@@ -886,16 +988,58 @@
     renderList();
   }
 
-  // ─── Drawer: render, act, close ───────────────────────────────────────────
-  function renderDrawer() {
+  // ─── Modal: render, tabs, act, close ──────────────────────────────────────
+  function renderModalTabs(p) {
+    const curIdx = stageIndex(p.status);
+    el("studioModalTabs").innerHTML = STAGES.map(([key, label], i) => {
+      const selected = key === activeTab;
+      const disabled = i > curIdx;
+      const past = i < curIdx;
+      return `<button type="button" role="tab" id="st-tab-${key}" class="st-modal-tab${past ? " is-past" : ""}" data-stage-tab="${key}" aria-selected="${selected}" aria-controls="studioModalBody" tabindex="${selected ? "0" : "-1"}"${disabled ? " disabled" : ""}>${label}</button>`;
+    }).join("");
+  }
+
+  async function switchTab(nextTab, { focus = false } = {}) {
+    if (!current || current.archived_at) return;
+    if (nextTab === activeTab) return;
+    const idx = stageIndex(nextTab);
+    if (idx < 0 || idx > stageIndex(current.status)) return;
+    if (!(await flushDraft())) return;
+    activeTab = nextTab;
+    renderModal();
+    el("studioModalBody").scrollTop = 0;
+    if (focus) el(`st-tab-${activeTab}`)?.focus();
+  }
+
+  function renderModal() {
     const p = current;
-    el("studioDrawerTitle").textContent = p.archived_at ? "Archived post" : STAGE_TITLE[p.status];
-    const running = p.archived_at ? [] : p.running_jobs ?? [];
-    const stage = p.archived_at
-      ? archivedHtml(p)
-      : `${running.map(spinnerLine).join("")}${failureHtml(p)}${STAGE_HTML[p.status](p)}${footerHtml(p)}`;
-    el("studioDrawerBody").innerHTML = articleHead(p) + stage;
-    if (p.status === "draft" && !p.archived_at) refreshDraftView();
+    const tabsEl = el("studioModalTabs");
+    const bodyEl = el("studioModalBody");
+    const footEl = el("studioModalFoot");
+    el("studioModalHead").innerHTML = articleHead(p);
+    if (p.archived_at) {
+      tabsEl.hidden = true;
+      footEl.hidden = true;
+      bodyEl.removeAttribute("role");
+      bodyEl.removeAttribute("aria-labelledby");
+      bodyEl.innerHTML = archivedHtml(p);
+    } else {
+      const curIdx = stageIndex(p.status);
+      if (stageIndex(activeTab) < 0 || stageIndex(activeTab) > curIdx) activeTab = p.status;
+      tabsEl.hidden = false;
+      footEl.hidden = false;
+      renderModalTabs(p);
+      footEl.innerHTML = footerHtml(p);
+      bodyEl.setAttribute("role", "tabpanel");
+      bodyEl.setAttribute("aria-labelledby", `st-tab-${activeTab}`);
+      if (activeTab === p.status) {
+        const running = p.running_jobs ?? [];
+        bodyEl.innerHTML = `${running.map(spinnerLine).join("")}${failureHtml(p)}${STAGE_HTML[p.status](p)}`;
+        if (p.status === "draft") refreshDraftView();
+      } else {
+        bodyEl.innerHTML = READONLY_HTML[activeTab](p);
+      }
+    }
     syncPolling();
   }
 
@@ -907,16 +1051,18 @@
     } catch (e) {
       return failed(e);
     }
+    activeTab = current.status;
     formType = current.type ?? "commentary";
     picked = null;
     similar = null;
     pick = { provider: settings.provider, compare: false };
-    renderDrawer();
-    if (!el("studioDrawer").open) el("studioDrawer").showModal();
+    renderModal();
+    el("studioModalBody").scrollTop = 0;
+    if (!el("studioModal").open) el("studioModal").showModal();
     syncPolling();
   }
 
-  // Runs a change on the open post, then redraws the drawer and the board from what the server returned.
+  // Runs a change on the open post, then redraws the modal and the board from what the server returned.
   // Flushes unsaved draft edits first, so no change lands on a stale draft. `keep` holds the form's
   // typed values across the redraw; `onDone` sees the new detail before it's drawn.
   async function act(path, opts, message, { keep = false, onDone } = {}) {
@@ -930,10 +1076,11 @@
       if (e instanceof ApiError && e.status === 409) await reloadCurrent();
       return false;
     }
-    if (el("studioDrawer").open) {
+    if (el("studioModal").open) {
       current = detail;
+      activeTab = detail.status;
       onDone?.(detail);
-      renderDrawer();
+      renderModal();
       for (const [id, value] of typed) if (value !== undefined && el(id)) el(id).value = value;
     }
     if (message) toast(message);
@@ -956,7 +1103,7 @@
     } catch (e) {
       return failed(e);
     }
-    closeDrawer();
+    closeModal();
     toast("Post deleted.");
     await loadBoard();
   }
@@ -970,18 +1117,18 @@
     }
   }
 
-  // The dialog's own close event arrives a task later, so it's ignored if the drawer was reopened since.
-  function onDrawerClose() {
-    if (el("studioDrawer").open) return;
+  // The dialog's own close event arrives a task later, so it's ignored if the modal was reopened since.
+  function onModalClose() {
+    if (el("studioModal").open) return;
     flushDraft();
     current = null;
     syncPolling();
   }
 
-  function closeDrawer() {
-    const d = el("studioDrawer");
+  function closeModal() {
+    const d = el("studioModal");
     if (d.open) d.close();
-    onDrawerClose();
+    onModalClose();
   }
 
   // ─── Settings ─────────────────────────────────────────────────────────────
@@ -1116,7 +1263,7 @@
     if (card) openPost(Number(card.dataset.id));
   });
 
-  el("studioDrawerBody").addEventListener("click", (e) => {
+  function onModalClick(e) {
     const b = e.target.closest("button");
     if (!b || !current) return;
     if (b.dataset.type) return chooseType(b.dataset.type);
@@ -1145,9 +1292,32 @@
       case "unarchive": return act(`/posts/${current.id}/unarchive`, { method: "POST" }, "Back on the board as Posted.");
       case "delete": return deleteCurrent();
     }
+  }
+
+  el("studioModalBody").addEventListener("click", onModalClick);
+  el("studioModalFoot").addEventListener("click", onModalClick);
+
+  el("studioModalTabs").addEventListener("click", (e) => {
+    const tab = e.target.closest("[data-stage-tab]");
+    if (tab && !tab.disabled) switchTab(tab.dataset.stageTab);
   });
 
-  el("studioDrawerBody").addEventListener("input", (e) => {
+  el("studioModalTabs").addEventListener("keydown", (e) => {
+    const enabled = [...el("studioModalTabs").querySelectorAll('[role="tab"]:not(:disabled)')];
+    if (!enabled.length) return;
+    const i = enabled.indexOf(document.activeElement);
+    if (i < 0) return;
+    let next = null;
+    if (e.key === "ArrowRight") next = enabled[(i + 1) % enabled.length];
+    else if (e.key === "ArrowLeft") next = enabled[(i - 1 + enabled.length) % enabled.length];
+    else if (e.key === "Home") next = enabled[0];
+    else if (e.key === "End") next = enabled.at(-1);
+    if (!next) return;
+    e.preventDefault();
+    switchTab(next.dataset.stageTab, { focus: true });
+  });
+
+  el("studioModalBody").addEventListener("input", (e) => {
     if (!current || !el("studioDraft")) return;
     const id = e.target.id;
     if (id === "studioDraft" || id === "studioHashtags") refreshDraftView();
@@ -1156,7 +1326,7 @@
 
   // The pickers: the provider and Compare for generating angles, and the approve and revise providers,
   // whose buttons say which provider they'll use.
-  el("studioDrawerBody").addEventListener("change", (e) => {
+  el("studioModalBody").addEventListener("change", (e) => {
     const id = e.target.id;
     if (id === "studioProvider") pick.provider = e.target.value;
     else if (id === "studioCompare") pick.compare = e.target.checked;
@@ -1166,8 +1336,8 @@
     if (id === "studioProvider" || id === "studioCompare") syncGenerate();
   });
 
-  el("studioDrawerClose").addEventListener("click", closeDrawer);
-  el("studioDrawer").addEventListener("close", onDrawerClose);
+  el("studioModalClose").addEventListener("click", closeModal);
+  el("studioModal").addEventListener("close", onModalClose);
 
   el("studioSettingsBtn").addEventListener("click", openSettings);
   el("studioSettingsClose").addEventListener("click", () => el("studioSettingsDlg").close());
@@ -1186,12 +1356,12 @@
     if (remove) remove.closest("[data-row]").remove();
   });
 
-  // app.js switches views and tells us; Studio loads its data when shown and closes its drawer and
+  // app.js switches views and tells us; Studio loads its data when shown and closes its modal and
   // stops its polling when hidden.
   document.addEventListener("viewchange", (e) => {
     if (e.detail === "studio") openStudio();
     else {
-      closeDrawer();
+      closeModal();
       stopPolling();
     }
   });
