@@ -101,7 +101,18 @@
   const postTags = (p) => p.hashtags.map((t) => `#${t}`).join(" ");
   const postText = (p) => [p.draft ?? "", postTags(p)].filter(Boolean).join("\n\n");
   const angleText = (a) => `${a.title}\n\n${a.hook}\n\n${a.outline}`;
-  const firstLine = (text) => String(text ?? "").split("\n")[0].slice(0, 200);
+  function readableError(text) {
+    const raw = String(text ?? "").trim();
+    const shortError = raw.match(/"short_error"\s*:\s*("(?:\\.|[^"\\])*")/);
+    let line = raw;
+    if (shortError) {
+      try { line = JSON.parse(shortError[1]); } catch { /* Fall back to the raw error. */ }
+    }
+    line = line.split(/\r?\n/)[0].match(/^.*?[.!?](?=\s|$)/)?.[0] ?? line.split(/\r?\n/)[0];
+    line = line.trim().slice(0, 200) || "No details were given.";
+    const configurationIssue = /configuration|api[ -]?key|credential|unauthori[sz]ed/i.test(line);
+    return { line, hint: configurationIssue ? "" : "This is usually temporary; try Retry." };
+  }
 
   function elapsedSince(iso) {
     const s = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
@@ -252,11 +263,16 @@
     const jobs = p.latest_jobs ?? [];
     return jobs
       .filter((j) => j.status === "failed" && kinds.includes(j.kind) && !supersededFailure(j, jobs))
-      .map((j) => `<div class="st-error" role="alert">
+      .map((j) => {
+        const error = j.error || "No details were given.";
+        const readable = readableError(error);
+        return `<div class="st-error" role="alert">
         <p><strong>${esc(providerName(j.provider))} couldn't ${KIND_FAILED[j.kind] ?? "finish"}.</strong></p>
-        <pre class="st-error-text">${esc(j.error || "No details were given.")}</pre>
+        <p>${esc(readable.line)}</p>${readable.hint ? `<p class="st-hint">${esc(readable.hint)}</p>` : ""}
+        <details><summary>Show details</summary><pre class="st-error-text">${esc(error)}</pre></details>
         ${retryable(p, j) ? `<div class="st-actions"><button type="button" class="btn" data-action="retry" data-job="${j.id}"${off(false)}>Retry</button></div>` : ""}
-      </div>`)
+      </div>`;
+      })
       .join("");
   }
 
@@ -278,24 +294,37 @@
   // What the agent read: the fetch warning (amber, with Retry at the Angle stage) and its summary.
   // One block per provider that finished a job of this kind (a compare run has one each), limited to
   // `provider` when given.
-  function sourceHtml(p, kind, retry, provider = null) {
+  function sourceJobs(p, kind, provider = null) {
     return (p.latest_jobs ?? [])
-      .filter((j) => j.kind === kind && j.status === "done" && (!provider || j.provider === provider))
+      .filter((j) => j.kind === kind && j.status === "done" && (!provider || j.provider === provider));
+  }
+
+  function fetchWarningHtml(p, kind, retry, provider = null) {
+    return sourceJobs(p, kind, provider)
       .map((job) => {
+        if (job.fetched !== 0) return "";
         const name = esc(providerName(job.provider));
-        const warn = job.fetched === 0
-          ? `<div class="st-warn" role="note"><p>${name} couldn't read the article — ${kind === "angles"
-              ? "its angles are based on the title and excerpt only"
-              : "the draft is based on the title and excerpt only"}.</p>${retry
-              ? `<button type="button" class="btn" data-action="retry" data-job="${job.id}"${off(false)}>Retry</button>`
-              : ""}</div>`
-          : "";
-        const summary = job.source_summary
-          ? `<div class="st-summary"><div class="st-label">What ${name} read</div><p>${esc(job.source_summary)}</p></div>`
-          : "";
-        return warn + summary;
+        return `<div class="st-warn" role="note"><p>${name} couldn't read the article — ${kind === "angles"
+          ? "its angles are based on the title and excerpt only"
+          : "the draft is based on the title and excerpt only"}.</p>${retry
+          ? `<button type="button" class="btn" data-action="retry" data-job="${job.id}"${off(false)}>Retry</button>`
+          : ""}</div>`;
       })
       .join("");
+  }
+
+  function readSummaryHtml(p, kind, provider = null) {
+    return sourceJobs(p, kind, provider)
+      .map((job) => {
+        if (!job.source_summary) return "";
+        const name = esc(providerName(job.provider));
+        return `<div class="st-summary"><div class="st-label">What ${name} read</div><p>${esc(job.source_summary)}</p></div>`;
+      })
+      .join("");
+  }
+
+  function sourceHtml(p, kind, retry, provider = null) {
+    return fetchWarningHtml(p, kind, retry, provider) + readSummaryHtml(p, kind, provider);
   }
 
   // ─── Idea and Angle: the note, post type, take and audience form ──────────
@@ -622,10 +651,7 @@
     // make the job fail on purpose.
     const writing = p.running_job?.kind === "draft" || p.running_job?.kind === "revise";
     const ro = writing ? " readonly" : "";
-    return `${sourceHtml(p, "draft", false)}
-      <div class="st-label">Approved angle</div>
-      <div class="st-box st-angle">${esc(p.angle ?? "")}</div>
-      <div class="st-draft-grid">
+    return `${fetchWarningHtml(p, "draft", false)}<div class="st-draft-grid">
         <div>
           ${writing ? `<p class="st-hint st-busy" role="status">${esc(providerName(p.running_job.provider))} is writing… editing now would cancel it</p>` : ""}
           <label class="st-label" for="studioDraft">Draft</label>
@@ -656,6 +682,11 @@
           <button type="button" id="reviseBtn" class="btn" data-action="revise"${off(false)}>Revise with ${esc(providerName(settings.provider))}</button>
         </div>
       </div>
+      <details class="st-approved-angle">
+        <summary>Approved angle</summary>
+        <div class="st-box st-angle">${esc(p.angle ?? "")}</div>
+        ${readSummaryHtml(p, "draft")}
+      </details>
       <h3 class="st-section-title">Version history</h3>
       ${p.versions.length ? `<ul class="st-versions">${p.versions.map(versionHtml).join("")}</ul>` : `<p class="st-hint">No versions saved yet.</p>`}`;
   }
@@ -905,7 +936,7 @@
     if (job.kind === "positions") return;
     const latest = (detail.latest_jobs ?? []).find((j) => j.id === job.id);
     if (latest?.status !== "failed") return;
-    toast(`${providerName(job.provider)} couldn't ${KIND_FAILED[job.kind] ?? "finish"}. ${firstLine(latest.error)}`,
+    toast(`${providerName(job.provider)} couldn't ${KIND_FAILED[job.kind] ?? "finish"}. ${readableError(latest.error).line}`,
       () => retryJob(job.id), "err", "Retry");
   }
 
@@ -995,7 +1026,8 @@
       const selected = key === activeTab;
       const disabled = i > curIdx;
       const past = i < curIdx;
-      return `<button type="button" role="tab" id="st-tab-${key}" class="st-modal-tab${past ? " is-past" : ""}" data-stage-tab="${key}" aria-selected="${selected}" aria-controls="studioModalBody" tabindex="${selected ? "0" : "-1"}"${disabled ? " disabled" : ""}>${label}</button>`;
+      const isCurrent = i === curIdx;
+      return `<button type="button" role="tab" id="st-tab-${key}" class="st-modal-tab${past ? " is-past" : ""}${isCurrent ? " is-current" : ""}" data-stage-tab="${key}" aria-selected="${selected}" aria-controls="studioModalBody" tabindex="${selected ? "0" : "-1"}"${disabled ? " disabled" : ""}>${label}</button>`;
     }).join("");
   }
 
