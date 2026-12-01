@@ -431,9 +431,11 @@
   .st-field { width: 100%; padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--paper); color: inherit; font: inherit; }
   textarea.st-field { resize: vertical; min-height: 80px; line-height: 1.5; }
   .st-field:focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; }
-  .st-form, .st-manual-angle, .st-approve-angle, .st-revise { max-width: 80ch; }
-  #studioNote { min-height: 110px; }
-  #studioTake { min-height: 170px; }
+  .st-revise { max-width: 80ch; }
+  .st-form #studioNote { min-height: 88px; }
+  .st-form #studioTake { min-height: 180px; }
+  .st-idea-brief #studioNote { min-height: 60px; }
+  .st-idea-brief #studioTake { min-height: 80px; }
   select.st-field { width: auto; max-width: 100%; }
   #studioAudience { width: 100%; max-width: 360px; }
   .st-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 18px; }
@@ -455,13 +457,36 @@
   .st-group-title { font-size: 14px; margin: 0 0 6px; }
   .st-hint a { color: var(--ink); font-weight: 600; }
   .st-section-title { font-size: 17px; margin: 24px 0 8px; }
-  .st-angle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; align-items: start; margin-top: 10px; }
+  .st-setup-card, .st-idea-brief, .st-manual-angle {
+    padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper);
+  }
+  .st-form > div > .st-label:first-child, .st-approve-angle > .st-label:first-child { margin-top: 0; }
+  .st-generate-controls, .st-angles-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+  .st-angles-bar { justify-content: space-between; margin-top: 12px; }
+  .st-angles-bar .st-section-title { margin: 0; }
+  .st-idea-brief > summary, .st-manual-angle > summary, .st-refine > summary {
+    cursor: pointer; font-size: 14px; font-weight: 600;
+  }
+  .st-idea-brief > summary { display: flex; align-items: baseline; gap: 8px; }
+  .st-idea-brief > summary::before { content: ""; border: 4px solid transparent; border-left-color: currentColor; border-right: 0; }
+  .st-idea-brief[open] > summary::before { transform: rotate(90deg); }
+  .st-brief-summary { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; }
+  .st-brief-summary .st-chip, .st-brief-take { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .st-brief-summary .st-chip { max-width: 35%; flex-shrink: 0; }
+  .st-brief-take, .st-brief-edit { color: var(--muted); }
+  .st-brief-take { font-size: 13px; font-weight: 400; }
+  .st-brief-edit { margin-left: auto; white-space: nowrap; font-size: 12px; }
+  .st-idea-brief .st-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .st-angle-work { margin-top: 16px; }
+  .st-angle-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; align-items: stretch; margin-top: 10px; }
   .st-angle-branch { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-  .st-angle-card { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
+  .st-angle-card { flex: 1; display: flex; flex-direction: column; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
   .st-angle-branch .st-angle-card { margin-top: 0; }
   .st-angle-card.is-picked { border-color: color-mix(in oklab, var(--terracotta) 60%, var(--line)); background: var(--accent-soft); }
+  .st-angle-card .btn[aria-pressed="true"] { background: var(--terracotta); border-color: var(--terracotta); color: var(--on-primary); }
   .st-angle-card.is-muted { opacity: .82; }
   .st-angle-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .st-angle-head > div { min-width: 0; overflow-wrap: anywhere; }
   .st-angle-head strong { font: 600 16px/1.3 var(--font-display); }
   .st-angle-hook { margin: 8px 0 4px; font-weight: 600; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .st-angle-outline { margin: 0; color: var(--muted); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -479,10 +504,11 @@
     .st-modal-tab.is-current::after { margin-left: 3px; }
     .st-modal-body { padding: 16px 16px 24px; }
     .st-modal-foot { padding: 10px 16px; }
+    .st-brief-summary { flex-wrap: wrap; }
+    .st-brief-take { order: 1; flex-basis: 100%; }
     .st-draft-grid { grid-template-columns: minmax(0, 1fr); }
     textarea.st-draft { min-height: 260px; }
   }
-  @media (max-width: 420px) { .st-angle-grid { grid-template-columns: minmax(0, 1fr); } }
   .st-meter { margin-top: 8px; font: 12px/1.4 var(--font-mono); }
   .st-meter.ok { color: var(--moss); }
   .st-meter.warn { color: var(--ochre); }
@@ -538,7 +564,6 @@
   .st-error-text { margin: 0; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.4 var(--font-mono); color: var(--muted); }
   .st-summary { max-width: 80ch; margin-top: 12px; font-size: 13px; color: var(--muted); }
   .st-summary p { margin: 4px 0 0; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .st-top { justify-content: flex-start; margin: 10px 0 0; }
   .st-depth-1 { margin-left: 18px; }
   .st-similar { margin-top: 10px; }
   .st-similar p { margin: 0 0 4px; }
@@ -554,8 +579,10 @@
   .st-depth-2 { margin-left: 36px; }
   .st-depth-3 { margin-left: 54px; }
   .st-refined { margin: 6px 0 0; font: 12px/1.4 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
-  .st-refine { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
-  .st-refine .st-label { margin-top: 0; }
+  .st-refine { margin-top: auto; }
+  .st-refine > summary { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); color: var(--muted); }
+  .st-refine-form { margin-top: 8px; }
+  .st-refine .st-actions { margin-top: 8px; }
   .st-refine textarea.st-field { min-height: 56px; }
   .st-field:disabled, .st-field[readonly] { opacity: .7; }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
