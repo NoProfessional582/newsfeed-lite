@@ -4,6 +4,7 @@ export interface FeedItem {
   url: string;
   title: string | null;
   summaryHtml: string | null;
+  contentHtml: string | null;
   author: string | null;
   publishedAt: string | null; // ISO, or null when missing/unrepresentable
   image: string | null;
@@ -143,9 +144,8 @@ export function parseFeed(xml: string, baseUrl: string): Feed {
     try {
       const url = resolve(atom ? atomLink(item.link) : text(item.link) ?? text(item.guid));
       if (!url) continue;
-      const summaryHtml =
-        text(item.description) ?? text(item.summary) ?? text(item["content:encoded"]) ?? text(item.content);
       const contentHtml = text(item["content:encoded"]) ?? text(item.content);
+      const summaryHtml = text(item.description) ?? text(item.summary) ?? contentHtml;
       const authorNode = item.author as Node | string | undefined;
       const author =
         text(item["dc:creator"]) ??
@@ -154,6 +154,7 @@ export function parseFeed(xml: string, baseUrl: string): Feed {
         url,
         title: text(item.title),
         summaryHtml,
+        contentHtml,
         author,
         publishedAt: isoDate(item.pubDate ?? item.published ?? item["dc:date"] ?? item.updated),
         image: resolve(itemImage(item, contentHtml ?? summaryHtml)),

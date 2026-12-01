@@ -32,7 +32,7 @@ after(() => {
 const studio = await import("../src/studio/store.ts");
 const { buildAgyArgs, parseAgyOutput, getProvider } = await import("../src/studio/providers.ts");
 const { buildPrompt, OUTPUT } = await import("../src/studio/prompts.ts");
-const { ARTICLE_TEXT_MAX, clipParagraphs, fetchArticleText } = await import("../src/studio/article.ts");
+const { ARTICLE_TEXT_MAX, articleTextFor, clipParagraphs, fetchArticleText } = await import("../src/studio/article.ts");
 const { HostLimitError } = await import("../src/fetcher.ts");
 const runner = await import("../src/studio/runner.ts");
 const { studioRoutes } = await import("../src/studio/routes.ts");
@@ -51,11 +51,11 @@ const call = (method: string, path: string, body?: unknown) =>
 
 let n = 0;
 const source = insertSource("https://example.com/");
-function article(): number {
+function article(feedText: string | null = null): number {
   const url = `https://example.com/ai-${++n}`;
   insertArticle({
     source_id: source.id, url, title: `AI article ${n}`, excerpt: `Excerpt ${n}`, image_path: null, image_url: null,
-    author: null, published_at: "2026-10-01T00:00:00.000Z", categories: null,
+    author: null, published_at: "2026-10-01T00:00:00.000Z", categories: null, feed_text: feedText,
   });
   return (db.prepare(`SELECT id FROM articles WHERE url = ?`).get(url) as { id: number }).id;
 }
@@ -559,6 +559,17 @@ test("fetchArticleText extracts main text from HTML, clips long articles at a pa
   );
 });
 
+test("articleTextFor prefers the page, falls back to stored feed text, and returns null without either", async () => {
+  const stored = "Stored full text from the feed. ".repeat(20).trim();
+  const post = studio.getPost(postAt(article(stored), "angle"));
+  const unavailable = async () => null;
+  assert.equal(await articleTextFor(post, async () => "Fresh page text"), "Fresh page text");
+  assert.equal(await articleTextFor(post, unavailable), stored);
+  assert.equal(await articleTextFor(post, async () => { throw new Error("page fetch failed"); }), stored);
+  assert.equal(await articleTextFor(studio.getPost(postAt(article(), "angle")), unavailable), null);
+  assert.equal(await articleTextFor({ ...post, article_id: null }, unavailable), null);
+});
+
 test("prompts include a fenced article-text section when text is given, and stay unchanged without it", () => {
   const postId = postAt(article(), "draft");
   studio.saveDraft(postId, "Current draft text");
@@ -645,5 +656,17 @@ test("runner passes fetched article text into angles and draft prompts, and fetc
     assert.doesNotMatch(lastCall().prompt, /## Article text \(fetched by newsfeed-lite\)/);
   } finally {
     runner.runnerHooks.fetchArticleText = prevFetch;
+  }
+});
+
+test("runner includes stored feed text in angles and draft prompts when the page is unavailable", async () => {
+  setMode("ok");
+  const stored = "Stored full text from a blocked article. ".repeat(20).trim();
+  for (const [stage, kind] of [["angle", "angles"], ["draft", "draft"]] as const) {
+    const postId = postAt(article(stored), stage);
+    assert.equal((await waitForJob(runner.startJob(postId, kind, "agy"))).status, "done");
+    const { prompt } = lastCall();
+    assert.match(prompt, /## Article text \(fetched by newsfeed-lite\)/);
+    assert.ok(prompt.includes(stored));
   }
 });
