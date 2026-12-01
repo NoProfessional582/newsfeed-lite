@@ -16,10 +16,12 @@ const EXPLORE_EVERY = 6; // every 6th slot goes to something the profile knows l
 const EXPLORE_SUPPORT = 0.15;
 export const MIN_REACTIONS = 3;
 
-/** Thumbs count fully, a hide is a softer no, saving is a fair yes and a click alone a mild one. */
+/** Thumbs count fully, a hide is a softer no, saving is a fair yes and a click alone a mild one.
+ *  Flagging a post idea counts as much as a 👍. */
 function weight(f: Feedback): number {
   if (f.rating) return f.rating;
   if (f.hidden) return -0.6;
+  if (f.idea) return 1;
   if (f.saved) return 0.5;
   if (f.clicks) return 0.3;
   return 0;
@@ -165,6 +167,7 @@ export function profile() {
       hidden: all.filter((f) => f.hidden).length,
       opened: all.filter((f) => f.clicks > 0).length,
       saved: all.filter((f) => f.saved).length,
+      ideas: all.filter((f) => f.idea).length,
     },
     minReactions: MIN_REACTIONS,
     trained: reactions.filter((f) => f.embedding).length,

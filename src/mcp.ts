@@ -151,6 +151,7 @@ interface ApiCrawlRun {
   outcome: "ok" | "unchanged" | "failed";
   items: number;
   new_articles: number;
+  linked_articles: number;
   failed_articles: number;
   duration_ms: number;
   error: string | null;
@@ -173,6 +174,16 @@ interface ApiProfile {
     source_title: string | null;
     article_id: number | null;
   }[];
+}
+
+interface ApiIdea {
+  url: string;
+  title: string;
+  excerpt: string | null;
+  note: string | null;
+  flagged_at: string;
+  source_title: string | null;
+  article_id: number | null;
 }
 
 /** Same rule as the Sources dialog: failing after 3 bad runs in a row, or 2 if it never worked. */
@@ -294,7 +305,8 @@ const newsTools = [
     title: "Crawl history",
     description:
       "Recent crawl runs per source, newest first: whether each worked, how many articles were new or failed, " +
-      "and the error. `unchanged` means the feed hadn't changed since the last run.",
+      "and the error. `unchanged` means the feed hadn't changed since the last run. `linked_articles` were " +
+      "already stored from another source's feed and are now listed under this source too.",
     input: z.object({
       source_id: z.number().int().positive().optional().describe("Only this source (ids from news_list_sources)"),
       problems_only: z.boolean().optional().describe("Only runs that failed or lost some articles"),
@@ -311,6 +323,7 @@ const newsTools = [
         outcome: l.outcome,
         items: l.items,
         new_articles: l.new_articles,
+        linked_articles: l.linked_articles,
         failed_articles: l.failed_articles,
         seconds: Math.round(l.duration_ms / 100) / 10,
         // Source titles and errors can quote the site.
@@ -351,6 +364,32 @@ const newsTools = [
           ...(r.saved ? { saved: true } : {}),
           at: r.updated_at,
           ...thirdParty({ title: r.title, url: r.url, source: r.source_title }),
+        })),
+      };
+    },
+  }),
+  tool({
+    name: "list_ideas",
+    title: "LinkedIn post ideas",
+    description:
+      "Studio posts still in the Idea stage, newest first: articles the owner flagged as LinkedIn post ideas and has not " +
+      "yet moved on to an angle. `owner_note` is the owner's own notes, written by them. " +
+      "Pass `since` (a `flagged_at` from an earlier call) to get only newer ideas. `id` is missing once the article itself is gone.",
+    input: z.object({
+      since: z.iso.datetime({ offset: true }).optional().describe("Only ideas flagged after this time"),
+    }),
+    annotations: LOOKS,
+    run: async (a) => {
+      const p = new URLSearchParams();
+      if (a.since) p.set("since", a.since);
+      const ideas = await api<ApiIdea[]>(`/api/ideas${a.since ? `?${p}` : ""}`);
+      return {
+        total: ideas.length,
+        ideas: ideas.map((i) => ({
+          ...(i.article_id ? { id: i.article_id } : {}),
+          ...(i.note ? { owner_note: i.note } : {}),
+          flagged_at: i.flagged_at,
+          ...thirdParty({ title: i.title, url: i.url, source: i.source_title, excerpt: i.excerpt }),
         })),
       };
     },

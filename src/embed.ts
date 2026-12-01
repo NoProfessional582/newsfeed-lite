@@ -30,8 +30,9 @@ export async function embedQuery(text: string): Promise<Float32Array> {
   return (out.data as Float32Array).slice(0, out.dims[1]);
 }
 
-/** The text an article is judged by: headline, preview and feed tags. */
+/** The text an article is judged by: headline, preview and feed tags. A Studio post supplies its own text. */
 function input(job: store.EmbedJob): string {
+  if (job.text) return job.text;
   const tags = job.categories ? (JSON.parse(job.categories) as string[]).join(", ") : "";
   return [job.title, job.excerpt, tags && `Topics: ${tags}`].filter(Boolean).join("\n");
 }

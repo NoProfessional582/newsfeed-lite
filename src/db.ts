@@ -45,11 +45,15 @@ export interface Feedback {
   hidden: number;
   clicks: number;
   saved: number;
+  /** Flagged as a LinkedIn post idea. */
+  idea: number;
   source_id: number | null;
   title: string;
   categories: string | null;
   embedding: Float32Array | null;
 }
+
+/** Whether the owner sees the article as one post or a series; null means not decided. */
 
 export const db = new DatabaseSync(join(DATA_DIR, "newsfeed.db"));
 
@@ -124,7 +128,7 @@ db.exec(`
 `);
 
 // Columns added after the first release. `backfill` runs once, right after the column is added.
-function addColumns(table: string, columns: Record<string, string>, backfill?: string): void {
+export function addColumns(table: string, columns: Record<string, string>, backfill?: string): void {
   const have = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
   const missing = Object.entries(columns).filter(([name]) => !have.has(name));
   for (const [name, type] of missing) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
@@ -134,6 +138,9 @@ addColumns("articles", { categories: "TEXT", embedding: "BLOB" });
 // dup_of points a later report of a story at the first one stored; see cluster.ts.
 addColumns("articles", { dup_of: "INTEGER REFERENCES articles(id) ON DELETE SET NULL", clustered: "INTEGER NOT NULL DEFAULT 0" });
 addColumns("feedback", { saved: "INTEGER NOT NULL DEFAULT 0", saved_at: "TEXT" });
+// LinkedIn post ideas, with the owner's note and whether it's one post or a series.
+// idea_kind (post or series) is no longer used; the column stays so older databases still open.
+addColumns("feedback", { idea: "INTEGER NOT NULL DEFAULT 0", idea_at: "TEXT", idea_kind: "TEXT", idea_note: "TEXT" });
 addColumns(
   "sources",
   { last_ok_at: "TEXT", fail_streak: "INTEGER NOT NULL DEFAULT 0", etag: "TEXT", last_modified: "TEXT" },
@@ -141,6 +148,22 @@ addColumns(
    UPDATE sources SET fail_streak = 1 WHERE last_error IS NOT NULL`,
 );
 db.exec(`CREATE INDEX IF NOT EXISTS articles_dup ON articles (dup_of) WHERE dup_of IS NOT NULL`);
+// The article a seen link led to, so a later crawl that meets the link can file the article under its source too.
+addColumns("seen_urls", { article_url: "TEXT" }, `UPDATE seen_urls SET article_url = url WHERE url IN (SELECT url FROM articles)`);
+// Articles already stored that this source's run found too, and filed under it as well.
+addColumns("crawl_log", { linked_articles: "INTEGER NOT NULL DEFAULT 0" });
+
+// Every source whose feed or page lists an article. Sites post one story under several categories,
+// so an article can belong to many sources. articles.source_id is the source that stored it first.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS article_sources (
+    article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    source_id  INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    PRIMARY KEY (article_id, source_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS article_sources_source ON article_sources (source_id, article_id);
+  INSERT OR IGNORE INTO article_sources (article_id, source_id) SELECT id, source_id FROM articles;
+`);
 
 const toBlob = (v: Float32Array) => new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
 // Copy, since a BLOB's byteOffset isn't guaranteed to be 4-byte aligned.
@@ -153,7 +176,7 @@ const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
 export function listSources(): Source[] {
   return db
     .prepare(
-      `SELECT s.*, (SELECT count(*) FROM articles a WHERE a.source_id = s.id) AS article_count
+      `SELECT s.*, (SELECT count(*) FROM article_sources x WHERE x.source_id = s.id) AS article_count
        FROM sources s ORDER BY coalesce(s.title, s.url)`,
     )
     .all() as unknown as Source[];
@@ -182,6 +205,8 @@ export interface CrawlRun {
   /** Feed items or page links considered. */
   items: number;
   new_articles: number;
+  /** Already stored from another source, and now filed under this one too. */
+  linked_articles: number;
   failed_articles: number;
   duration_ms: number;
   error: string | null;
@@ -192,9 +217,9 @@ export type CrawlLogRow = CrawlRun & { id: number; source_id: number; at: string
 /** Records the outcome of a crawl run in the crawl log and the source's health. */
 export function recordSourceRun(id: number, run: CrawlRun): void {
   db.prepare(
-    `INSERT INTO crawl_log (source_id, outcome, items, new_articles, failed_articles, duration_ms, error)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, run.outcome, run.items, run.new_articles, run.failed_articles, Math.round(run.duration_ms), run.error);
+    `INSERT INTO crawl_log (source_id, outcome, items, new_articles, linked_articles, failed_articles, duration_ms, error)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, run.outcome, run.items, run.new_articles, run.linked_articles, run.failed_articles, Math.round(run.duration_ms), run.error);
   db.prepare(
     run.outcome !== "failed"
       ? `UPDATE sources SET last_ok_at = ${NOW}, fail_streak = 0 WHERE id = ?`
@@ -222,7 +247,14 @@ export function listCrawlLog(opts: { source?: number; problems?: boolean; limit:
     .all(...params, opts.limit) as unknown as CrawlLogRow[];
 }
 
+/** Deletes a source and the articles only it lists. Articles other sources list too move to one of them. */
 export function deleteSource(id: number): string[] {
+  db.prepare(
+    `UPDATE articles SET source_id = (
+       SELECT min(x.source_id) FROM article_sources x WHERE x.article_id = articles.id AND x.source_id != ?)
+     WHERE source_id = ? AND EXISTS (
+       SELECT 1 FROM article_sources x WHERE x.article_id = articles.id AND x.source_id != ?)`,
+  ).run(id, id, id);
   const images = imagePathsWhere(`source_id = ?`, id);
   db.prepare(`DELETE FROM sources WHERE id = ?`).run(id);
   return images;
@@ -235,11 +267,27 @@ export function touchSeen(url: string): boolean {
   return db.prepare(`UPDATE seen_urls SET seen_at = ${NOW} WHERE url = ?`).run(url).changes > 0;
 }
 
-export function markSeen(urls: string[], sourceId: number): void {
+/** Records links as seen, each pointing at the URL of the article it led to. */
+export function markSeen(urls: string[], sourceId: number, articleUrl: string): void {
   const stmt = db.prepare(
-    `INSERT INTO seen_urls (url, source_id) VALUES (?, ?) ON CONFLICT(url) DO UPDATE SET seen_at = ${NOW}`,
+    `INSERT INTO seen_urls (url, source_id, article_url) VALUES (?, ?, ?)
+     ON CONFLICT(url) DO UPDATE SET seen_at = ${NOW}, article_url = coalesce(article_url, excluded.article_url)`,
   );
-  for (const url of new Set(urls)) stmt.run(url, sourceId);
+  for (const url of new Set(urls)) stmt.run(url, sourceId, articleUrl);
+}
+
+/** Files the stored article a link leads to under a source too. True if the source didn't list it yet;
+ *  false if it did, or the article is gone (pruned, or the link never led to one). */
+export function linkArticle(url: string, sourceId: number): boolean {
+  return (
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO article_sources (article_id, source_id)
+         SELECT a.id, ? FROM articles a
+         WHERE a.url = coalesce((SELECT article_url FROM seen_urls WHERE url = ?), ?)`,
+      )
+      .run(sourceId, url, url).changes > 0
+  );
 }
 
 export function insertArticle(a: NewArticle): boolean {
@@ -249,7 +297,10 @@ export function insertArticle(a: NewArticle): boolean {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(url) DO NOTHING`,
     )
     .run(a.source_id, a.url, a.title, a.excerpt, a.image_path, a.image_url, a.author, a.published_at, a.categories);
-  return r.changes > 0;
+  if (!r.changes) return false;
+  db.prepare(`INSERT OR IGNORE INTO article_sources (article_id, source_id) VALUES (?, ?)`)
+    .run(r.lastInsertRowid, a.source_id);
+  return true;
 }
 
 export interface ArticleFilter {
@@ -261,6 +312,8 @@ export interface ArticleFilter {
   unread?: boolean;
   /** Only saved articles. */
   saved?: boolean;
+  /** Only articles flagged as post ideas. */
+  ideas?: boolean;
 }
 
 export interface ArticleQuery extends ArticleFilter {
@@ -284,14 +337,14 @@ export function parseKeyset(s: string): ArticleQuery["after"] {
  * `coverage`. Not with a source filter, though: there the lead may belong to another source, and
  * collapsing would hide that source's own article.
  */
-export const collapses = (f: ArticleFilter) => !f.source && !f.saved;
+export const collapses = (f: ArticleFilter) => !f.source && !f.saved && !f.ideas;
 
 /** Hidden articles are left out of every view. */
 function articleFilter(f: ArticleFilter, { leadsOnly = false } = {}) {
   const where = [`coalesce(f.hidden, 0) = 0`];
   const params: (string | number)[] = [];
   if (f.source) {
-    where.push(`a.source_id = ?`);
+    where.push(`EXISTS (SELECT 1 FROM article_sources x WHERE x.article_id = a.id AND x.source_id = ?)`);
     params.push(f.source);
   }
   if (f.q) {
@@ -307,6 +360,7 @@ function articleFilter(f: ArticleFilter, { leadsOnly = false } = {}) {
   }
   if (f.unread) where.push(`coalesce(f.clicks, 0) = 0`);
   if (f.saved) where.push(`f.saved = 1`);
+  if (f.ideas) where.push(`f.idea = 1`);
   if (leadsOnly && collapses(f)) where.push(`a.dup_of IS NULL`);
   return { clause: `WHERE ${where.join(" AND ")}`, params };
 }
@@ -314,7 +368,8 @@ function articleFilter(f: ArticleFilter, { leadsOnly = false } = {}) {
 // The embedding stays server-side; the UI gets the reaction state instead.
 const ARTICLE_COLUMNS = `a.id, a.source_id, a.url, a.title, a.excerpt, a.image_path, a.image_url, a.author,
   a.published_at, a.categories, a.fetched_at, coalesce(s.title, s.url) AS source_title,
-  coalesce(f.rating, 0) AS rating, coalesce(f.clicks, 0) AS clicks, coalesce(f.saved, 0) AS saved, f.saved_at`;
+  coalesce(f.rating, 0) AS rating, coalesce(f.clicks, 0) AS clicks, coalesce(f.saved, 0) AS saved, f.saved_at,
+  coalesce(f.idea, 0) AS idea, f.idea_at, f.idea_note`;
 const ARTICLE_JOINS = `FROM articles a JOIN sources s ON s.id = a.source_id LEFT JOIN feedback f ON f.url = a.url`;
 
 export type ArticleRow = Article & {
@@ -323,6 +378,9 @@ export type ArticleRow = Article & {
   clicks: number;
   saved: number;
   saved_at: string | null;
+  idea: number;
+  idea_at: string | null;
+  idea_note: string | null;
 };
 
 export interface Coverage {
@@ -347,11 +405,11 @@ export function withCoverage<T extends { id: number }>(rows: T[], f: ArticleFilt
   return rows.map((r) => ({ ...r, coverage: byLead.get(r.id) ?? [] }));
 }
 
-/** Latest and Saved views. Saved sorts by when you saved, the others by publish date. */
+/** Latest, Saved and Ideas views. Saved and Ideas sort by when you flagged them, the others by publish date. */
 export function listArticles(query: ArticleQuery) {
   const { sort, limit, after } = query;
   const { clause, params } = articleFilter(query, { leadsOnly: true });
-  const key = query.saved ? `f.saved_at` : SORT_KEY;
+  const key = query.ideas ? `f.idea_at` : query.saved ? `f.saved_at` : SORT_KEY;
   const total = (db.prepare(`SELECT count(*) AS n ${ARTICLE_JOINS} ${clause}`).get(...params) as { n: number }).n;
   const [dir, cmp] = sort === "oldest" ? ["ASC", ">"] : ["DESC", "<"];
   const page = after ? ` AND (${key} ${cmp} ? OR (${key} = ? AND a.id ${cmp} ?))` : "";
@@ -440,27 +498,39 @@ export function setCluster(id: number, dupOf: number | null): void {
 // ─── Embeddings ─────────────────────────────────────────────────────────────
 
 export interface EmbedJob {
-  table: "articles" | "feedback";
+  table: "articles" | "feedback" | "studio_posts";
   key: string | number;
   title: string;
   excerpt: string | null;
   categories: string | null;
+  /** The text to embed, when the row isn't an article (a Studio post picks its own). */
+  text: string | null;
 }
 
-/** Articles and feedback rows that still need an embedding. */
+/** Articles, feedback rows and Studio posts that still need an embedding.
+ *  A post is embedded by its approved draft if there is one, else its title with the approved angle,
+ *  else its title with the take. Approving clears the stored vector, so the new text gets embedded. */
 export function pendingEmbeddings(limit: number): EmbedJob[] {
   return db
     .prepare(
-      `SELECT 'articles' AS "table", id AS key, title, excerpt, categories FROM articles WHERE embedding IS NULL
+      `SELECT 'articles' AS "table", id AS key, title, excerpt, categories, NULL AS text FROM articles WHERE embedding IS NULL
        UNION ALL
-       SELECT 'feedback', url, title, excerpt, categories FROM feedback WHERE embedding IS NULL
+       SELECT 'feedback', url, title, excerpt, categories, NULL FROM feedback WHERE embedding IS NULL
+       UNION ALL
+       SELECT 'studio_posts', id, article_title, NULL, NULL,
+         CASE
+           WHEN draft_approved_at IS NOT NULL AND trim(coalesce(draft, '')) <> '' THEN draft
+           WHEN angle_approved_at IS NOT NULL AND trim(coalesce(angle, '')) <> '' THEN article_title || char(10) || angle
+           ELSE article_title || char(10) || coalesce(take, '')
+         END
+       FROM studio_posts WHERE embedding IS NULL
        LIMIT ?`,
     )
     .all(limit) as unknown as EmbedJob[];
 }
 
 export function saveEmbedding(job: EmbedJob, v: Float32Array): void {
-  const keyColumn = job.table === "articles" ? "id" : "url";
+  const keyColumn = job.table === "feedback" ? "url" : "id";
   db.prepare(`UPDATE ${job.table} SET embedding = ? WHERE ${keyColumn} = ?`).run(toBlob(v), job.key);
 }
 
@@ -471,6 +541,8 @@ export interface FeedbackChange {
   hidden?: boolean;
   click?: boolean;
   saved?: boolean;
+  /** Flags a post idea (replacing any earlier note), or `false` to take the flag off. */
+  idea?: false | { note: string | null };
 }
 
 /** Records a reaction to a stored article, snapshotting its text and embedding on first touch. */
@@ -491,6 +563,9 @@ export function recordFeedback(articleId: number, change: FeedbackChange): boole
 
 function updateFeedback(url: string, change: FeedbackChange, embedding: Uint8Array | null = null): void {
   const saved = change.saved === undefined ? null : Number(change.saved);
+  // 1 flags (or edits) an idea, 0 takes the flag off, null leaves it alone. Editing keeps the first idea_at.
+  const idea = change.idea === undefined ? null : change.idea ? 1 : 0;
+  const ideaNote = change.idea ? change.idea.note : null;
   db.prepare(
     `UPDATE feedback SET
        rating     = coalesce(?, rating),
@@ -498,6 +573,9 @@ function updateFeedback(url: string, change: FeedbackChange, embedding: Uint8Arr
        clicks     = clicks + ?,
        saved_at   = CASE WHEN ? = 1 AND saved = 0 THEN ${NOW} WHEN ? = 0 THEN NULL ELSE saved_at END,
        saved      = coalesce(?, saved),
+       idea_at    = CASE WHEN ? = 1 AND idea = 0 THEN ${NOW} WHEN ? = 0 THEN NULL ELSE idea_at END,
+       idea_note  = CASE WHEN ? IS NULL THEN idea_note ELSE ? END,
+       idea       = coalesce(?, idea),
        embedding  = coalesce(embedding, ?),
        updated_at = ${NOW}
      WHERE url = ?`,
@@ -508,6 +586,11 @@ function updateFeedback(url: string, change: FeedbackChange, embedding: Uint8Arr
     saved,
     saved,
     saved,
+    idea,
+    idea,
+    idea,
+    ideaNote,
+    idea,
     embedding,
     url,
   );
@@ -516,7 +599,7 @@ function updateFeedback(url: string, change: FeedbackChange, embedding: Uint8Arr
 export function listFeedback(): Feedback[] {
   return (
     db
-      .prepare(`SELECT url, rating, hidden, clicks, saved, source_id, title, categories, embedding FROM feedback`)
+      .prepare(`SELECT url, rating, hidden, clicks, saved, idea, source_id, title, categories, embedding FROM feedback`)
       .all() as (Omit<Feedback, "embedding"> & { embedding: Uint8Array | null })[]
   ).map((f) => ({ ...f, embedding: fromBlob(f.embedding) }));
 }
@@ -554,9 +637,9 @@ export function changeReaction(url: string, change: Pick<FeedbackChange, "rating
   return true;
 }
 
-/** Forgets every thumb, hide and open. Saved articles stay saved. */
+/** Forgets every thumb, hide and open. Saved articles and post ideas stay. */
 export function resetProfile(): void {
-  db.exec(`DELETE FROM feedback WHERE saved = 0; UPDATE feedback SET rating = 0, hidden = 0, clicks = 0`);
+  db.exec(`DELETE FROM feedback WHERE saved = 0 AND idea = 0; UPDATE feedback SET rating = 0, hidden = 0, clicks = 0`);
 }
 
 function imagePathsWhere(where: string, ...params: (string | number)[]): string[] {
@@ -567,12 +650,12 @@ function imagePathsWhere(where: string, ...params: (string | number)[]): string[
   ).map((r) => r.image_path);
 }
 
-/** Deletes articles older than the cutoff and returns their image files for removal. Saved articles stay. */
+/** Deletes articles older than the cutoff and returns their image files for removal. Saved articles and post ideas stay. */
 export function pruneArticles(retentionDays: number): string[] {
   const cutoff = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
   // By fetch time, not publish time: pruning by publish date would delete a just-fetched
   // old post, and the next crawl would fetch it again.
-  const where = `fetched_at < ? AND url NOT IN (SELECT url FROM feedback WHERE saved = 1)`;
+  const where = `fetched_at < ? AND url NOT IN (SELECT url FROM feedback WHERE saved = 1 OR idea = 1)`;
   const images = imagePathsWhere(where, cutoff);
   db.prepare(`DELETE FROM articles WHERE ${where}`).run(cutoff);
   // A kept article was fetched after the cutoff, so its own URLs were seen after it too.

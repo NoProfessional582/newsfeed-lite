@@ -38,6 +38,7 @@ function card(a, i) {
     ? `<div class="coverage">Also covered by ${a.coverage.map((c) =>
         `<a href="${href(c.url)}" target="_blank" rel="noopener noreferrer" data-id="${c.id}" title="${esc(`${c.source_title}: ${c.title}`)}">${esc(host(c.url))}</a>`).join(", ")}</div>`
     : "";
+  const idea = view === "ideas" && a.idea ? `<div class="idea-line">${ideaLine(a)}</div>` : "";
   return `<article class="card t-${BENTO[i % BENTO.length]}${a.clicks ? " read" : ""}" data-id="${a.id}" style="--h: ${hue(a)}">
     <a class="card-link" href="${href(a.url)}" target="_blank" rel="noopener noreferrer">
       ${thumb}
@@ -48,8 +49,10 @@ function card(a, i) {
       </div>
     </a>
     ${coverage}
+    ${idea}
     <div class="actions">
       <span class="reason" title="${esc(a.reason)}">${esc(a.reason)}</span>
+      <button class="icon-btn" data-idea aria-pressed="${!!a.idea}" aria-label="Send to Studio" title="Send to Studio">${ICON.idea}</button>
       <button class="icon-btn" data-save aria-pressed="${!!a.saved}" aria-label="Save for later" title="Save for later">${ICON.save}</button>
       <button class="icon-btn" data-rate="1" aria-pressed="${a.rating === 1}" aria-label="More like this" title="More like this">${ICON.up}</button>
       <button class="icon-btn" data-rate="-1" aria-pressed="${a.rating === -1}" aria-label="Less like this" title="Less like this">${ICON.down}</button>
@@ -58,7 +61,12 @@ function card(a, i) {
   </article>`;
 }
 
+// In Ideas, each card shows what you said when you flagged it.
+const ideaLine = (a) =>
+  a.idea_note ? `<span class="idea-note">${esc(a.idea_note)}</span>` : `<span class="idea-note empty">No notes yet</span>`;
+
 const ICON = {
+  idea: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>`,
   save: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>`,
   up: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`,
   down: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>`,
@@ -66,18 +74,19 @@ const ICON = {
 };
 
 let view = "latest", layout = "bento", sort = "newest", unreadOnly = false;
-try { const v = localStorage.getItem("view"); if (v === "foryou" || v === "saved") view = v; } catch {}
+// Ideas was replaced by Studio, so a saved "ideas" opens Studio.
+try { const v = localStorage.getItem("view"); if (v === "foryou" || v === "saved") view = v; else if (v === "ideas" || v === "studio") view = "studio"; } catch {}
 try { if (localStorage.getItem("sort") === "oldest") sort = "oldest"; } catch {}
 try { unreadOnly = localStorage.getItem("unread") === "1"; } catch {}
 
-// For you and search results are ordered by score, so the date sort only shows in Latest and Saved
-// (where it's the date you saved). The date range applies everywhere.
+// For you and search results are ordered by score, so the date sort only shows in Latest, Saved and
+// Ideas (where it's the date you saved or flagged). The date range applies everywhere.
 const dateSorted = () => view !== "foryou" && !$("q").value.trim();
 function syncSort() {
   $("sort").hidden = !dateSorted();
   $("sort").dataset.sort = sort;
   $("sort").querySelector("span").textContent = sort === "oldest" ? "Oldest" : "Newest";
-  $("sort").setAttribute("aria-label", `Sort by ${view === "saved" ? "date saved" : "date"}: ${sort} first`);
+  $("sort").setAttribute("aria-label", `Sort by ${view === "saved" ? "date saved" : view === "ideas" ? "date flagged" : "date"}: ${sort} first`);
   $("unread").setAttribute("aria-pressed", String(unreadOnly));
 }
 try { const l = localStorage.getItem("layout"); if (["bento", "grid", "list"].includes(l)) layout = l; } catch {}
@@ -86,6 +95,9 @@ function setView(v) {
   view = v;
   try { localStorage.setItem("view", v); } catch {}
   for (const b of document.querySelectorAll(".views button")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
+  // Studio hides the feed through CSS; studio.js loads and draws its own board when told.
+  document.body.classList.toggle("studio-on", v === "studio");
+  document.dispatchEvent(new CustomEvent("viewchange", { detail: v }));
   syncSort();
   loadArticles();
 }
@@ -138,7 +150,11 @@ function syncNewLine() {
 const feedback = (id, body) =>
   fetch(`/api/articles/${id}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
+// The rows behind the cards on screen, by id, so the idea dialog can show what was said before.
+const loaded = new Map();
+
 async function loadArticles(append = false) {
+  if (view === "studio") return;
   if (append && !next) return;
   const params = new URLSearchParams({ limit: PAGE, view });
   if (append) params.set("after", next);
@@ -166,7 +182,9 @@ async function loadArticles(append = false) {
   if (!append) {
     $("gridNew").innerHTML = $("grid").innerHTML = "";
     tiles = { gridNew: 0, grid: 0 };
+    loaded.clear();
   }
+  for (const a of rows) loaded.set(String(a.id), a);
   // Each grid starts its own bento pattern, so both pack into full bands.
   const split = splitNew(), html = { gridNew: "", grid: "" };
   for (const a of rows) {
@@ -186,6 +204,7 @@ async function loadArticles(append = false) {
     $("empty").textContent = sources.length === 0
       ? "No sources yet. Open Sources and add a site, topic page or feed URL."
       : view === "saved" && !filtered ? "Nothing saved yet. Use the bookmark on any card to keep it here for later."
+      : view === "ideas" && !filtered ? "No post ideas yet. Use the lightbulb on any card to flag something you might write about."
       : ($("q").value || $("source").value) ? "Nothing matches."
       : unreadOnly ? "You've opened everything here. Turn off Unread only to see it again."
       : $("days").value ? "Nothing in this date range. Try a wider one."
@@ -242,7 +261,7 @@ async function showLog(id) {
     box.innerHTML = runs.length ? `<ul>${runs.map((l) => {
       const what = l.outcome === "failed" ? "Failed"
         : l.outcome === "unchanged" ? "Feed unchanged"
-        : `${l.new_articles} new of ${l.items}${l.failed_articles ? `, ${l.failed_articles} failed` : ""}`;
+        : `${l.new_articles} new of ${l.items}${l.linked_articles ? `, ${l.linked_articles} from other sources` : ""}${l.failed_articles ? `, ${l.failed_articles} failed` : ""}`;
       const tone = l.outcome === "failed" ? "bad" : l.failed_articles ? "warn" : "";
       return `<li class="${tone}" title="${esc(new Date(l.at).toLocaleString())}">
         <span class="log-when">${esc(ago(l.at))}</span><span class="log-what">${esc(what)}</span><span class="log-dur">${(l.duration_ms / 1000).toFixed(1)}s</span>
@@ -315,6 +334,7 @@ syncSort();
 $("more").addEventListener("click", () => loadArticles(true));
 for (const b of document.querySelectorAll(".views button")) b.addEventListener("click", () => setView(b.dataset.view));
 for (const b of document.querySelectorAll(".views button")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
+document.body.classList.toggle("studio-on", view === "studio");
 for (const b of document.querySelectorAll(".layouts button")) b.addEventListener("click", () => setLayout(b.dataset.layout));
 setLayout(layout);
 
@@ -355,9 +375,10 @@ $("feed").addEventListener("auxclick", logClick);
 let toastTimer, undoHide;
 const hideToast = () => { if ($("toast").matches(":popover-open")) $("toast").hidePopover(); };
 // Undo is optional; tone "err" paints it in the danger color.
-function toast(text, undo, tone) {
+function toast(text, undo, tone, label = "Undo") {
   $("toastText").textContent = text;
   undoHide = undo;
+  $("toastUndo").textContent = label;
   $("toastUndo").hidden = !undo;
   $("toast").classList.toggle("err", tone === "err");
   // Re-showing moves it to the top of the top layer, above whichever modal opened since.
@@ -390,6 +411,73 @@ $("confirmDlg").addEventListener("submit", (e) => { e.preventDefault(); answer(e
 $("confirmDlg").addEventListener("cancel", (e) => { e.preventDefault(); answer(false); });
 $("confirmDlg").addEventListener("click", (e) => { if (e.target === e.currentTarget) answer(false); });
 
+// ─── LinkedIn post ideas ────────────────────────────────────────────────────
+// The lightbulb opens a small form for optional notes. Saving flags the
+// article, listing it under Ideas (and in /api/ideas for agents).
+let settleIdea;
+function askIdea(a) {
+  settleIdea?.({ action: "cancel" });
+  $("ideaArticle").textContent = a.title;
+  $("ideaTitle").textContent = a.idea ? "Edit Studio note" : "Send to Studio";
+  $("ideaSave").textContent = a.idea ? "Save" : "Send to Studio";
+  $("ideaRemove").hidden = !a.idea;
+  $("ideaNote").value = a.idea_note ?? "";
+  $("ideaDlg").showModal();
+  $("ideaNote").focus();
+  return new Promise((resolve) => (settleIdea = resolve));
+}
+function answerIdea(action) {
+  const note = $("ideaNote").value.trim() || null;
+  if ($("ideaDlg").open) $("ideaDlg").close();
+  const settle = settleIdea;
+  settleIdea = null;
+  settle?.({ action, note });
+}
+$("ideaDlg").addEventListener("submit", (e) => { e.preventDefault(); answerIdea(e.submitter?.value || "save"); });
+$("ideaDlg").addEventListener("cancel", (e) => { e.preventDefault(); answerIdea("cancel"); });
+$("ideaDlg").addEventListener("click", (e) => { if (e.target === e.currentTarget) answerIdea("cancel"); });
+// Ctrl+Enter (or ⌘+Enter) in the note saves, so a quick thought doesn't need the mouse.
+$("ideaNote").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); answerIdea("save"); } });
+
+async function editIdea(cardEl, btn) {
+  const a = loaded.get(cardEl.dataset.id);
+  if (!a) return;
+  const before = { idea: a.idea, idea_note: a.idea_note };
+  const { action, note } = await askIdea(a);
+  if (action === "cancel") return;
+  const restore = async () => {
+    Object.assign(a, before);
+    btn.setAttribute("aria-pressed", "true");
+    return feedback(a.id, { idea: { note: before.idea_note } });
+  };
+  if (action === "remove") {
+    // The server refuses (409) once the post is past Idea; its message says what to do.
+    const unflag = async () => {
+      const r = await feedback(a.id, { idea: false });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "");
+      Object.assign(a, { idea: 0, idea_note: null });
+    };
+    try {
+      if (view === "ideas") return await removeCard(cardEl, unflag, "Removed from Studio.", restore);
+      await unflag();
+      btn.setAttribute("aria-pressed", "false");
+      toast("Removed from Studio.", restore);
+    } catch (err) {
+      toast(err.message || "Couldn't change that idea. Try again.", null, "err");
+      if (view === "ideas") await loadArticles();
+    }
+    return;
+  }
+  const r = await feedback(a.id, { idea: { note } });
+  if (!r.ok) return toast((await r.json().catch(() => ({}))).error || "Couldn't save that idea. Try again.", null, "err");
+  Object.assign(a, { idea: 1, idea_note: note });
+  btn.setAttribute("aria-pressed", "true");
+  const line = cardEl.querySelector(".idea-line");
+  if (line) line.innerHTML = ideaLine(a);
+  if (before.idea) toast("Studio note updated.");
+  else toast("Sent to Studio.", () => setView("studio"), null, "Open in Studio");
+}
+
 // Takes a card out of the list until undo. Once the change is recorded, an emptied page loads the
 // next one, or shows the empty state if there is none.
 async function removeCard(cardEl, record, message, undo) {
@@ -412,7 +500,9 @@ $("feed").addEventListener("click", async (e) => {
   if (!btn) return;
   const cardEl = btn.closest(".card");
   const id = cardEl.dataset.id;
-  if ("save" in btn.dataset) {
+  if ("idea" in btn.dataset) {
+    await editIdea(cardEl, btn);
+  } else if ("save" in btn.dataset) {
     const on = btn.getAttribute("aria-pressed") !== "true";
     btn.setAttribute("aria-pressed", String(on));
     // In Saved, unsaving takes the card out of the list, so it gets the same undo as a hide.
@@ -461,7 +551,7 @@ async function loadProfile() {
   const need = p.minReactions - p.trained;
   $("profileBody").innerHTML = `
     <h3>Your reactions</h3>
-    <div class="stats">${stat(c.up, "👍 More like this")}${stat(c.down, "👎 Less like this")}${stat(c.hidden, "Hidden")}${stat(c.opened, "Opened")}${stat(c.saved, "Saved")}</div>
+    <div class="stats">${stat(c.up, "👍 More like this")}${stat(c.down, "👎 Less like this")}${stat(c.hidden, "Hidden")}${stat(c.opened, "Opened")}${stat(c.saved, "Saved")}${stat(c.ideas, "Post ideas")}</div>
     <p class="muted" style="margin-top:10px">${need > 0
       ? `For you starts ranking after ${need} more reaction${need === 1 ? "" : "s"}.`
       : `For you ranks from ${p.trained} signals: thumbs, hides, saves and opens.`}</p>

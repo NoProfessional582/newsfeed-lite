@@ -2,7 +2,7 @@
   "port": 4600,
   "intervalMinutes": 60,
   "maxArticlesPerSource": 20,
-  "retentionDays": 30,
+  "retentionDays": 90,
   "concurrency": 4,
   "perHostDelayMs": 1000,
   "timeoutMs": 15000,

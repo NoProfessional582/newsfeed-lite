@@ -37,13 +37,21 @@ export async function discoverSource(source: Source): Promise<Source> {
 /** True for an absolute http(s) URL, the only kind an article may link to. */
 const isWebUrl = (u: string) => /^https?:\/\//i.test(u);
 
-async function ingest(source: Source, url: string, item?: FeedItem): Promise<boolean> {
-  if (!isWebUrl(url) || store.touchSeen(url)) return false;
+/** `new`: stored now. `linked`: stored earlier from another source, now filed under this one too.
+ *  `skipped`: nothing changed. */
+type Ingested = "new" | "linked" | "skipped";
+
+/** Files an article stored earlier under this source too. */
+const link = (source: Source, url: string): Ingested => (store.linkArticle(url, source.id) ? "linked" : "skipped");
+
+async function ingest(source: Source, url: string, item?: FeedItem): Promise<Ingested> {
+  if (!isWebUrl(url)) return "skipped";
+  if (store.touchSeen(url)) return link(source, url);
   const preview = await extractPreview(url, item);
-  if (!preview || !isWebUrl(preview.url)) return false;
+  if (!preview || !isWebUrl(preview.url)) return "skipped";
   if (preview.url !== url && store.touchSeen(preview.url)) {
-    store.markSeen([url], source.id); // so the next run skips this link without fetching it
-    return false;
+    store.markSeen([url], source.id, preview.url); // so the next run skips this link without fetching it
+    return link(source, preview.url);
   }
 
   const image = preview.imageUrl ? await saveThumbnail(preview.imageUrl, preview.url) : null;
@@ -58,8 +66,9 @@ async function ingest(source: Source, url: string, item?: FeedItem): Promise<boo
     published_at: preview.publishedAt,
     categories: preview.categories.length ? JSON.stringify(preview.categories) : null,
   });
-  store.markSeen([url, preview.url], source.id);
-  return added;
+  store.markSeen([url, preview.url], source.id, preview.url);
+  // Not added means another source stored it while this one was fetching.
+  return added ? "new" : link(source, preview.url);
 }
 
 /** Logs one source's run to the crawl log, its health and the console. */
@@ -73,8 +82,9 @@ function finish(source: Source, started: number, run: Omit<store.CrawlRun, "dura
   } else if (run.outcome === "unchanged") {
     console.log(`[crawl] ok   ${name}: feed unchanged (${secs})`);
   } else {
+    const linked = run.linked_articles ? `, ${run.linked_articles} from other sources` : "";
     const failed = run.failed_articles ? `, ${run.failed_articles} failed` : "";
-    console.log(`[crawl] ok   ${name}: ${run.new_articles} new of ${run.items}${failed} (${secs})`);
+    console.log(`[crawl] ok   ${name}: ${run.new_articles} new of ${run.items}${linked}${failed} (${secs})`);
   }
 }
 
@@ -86,7 +96,7 @@ export async function crawlSource(source: Source): Promise<number> {
     const max = config.maxArticlesPerSource;
     const cutoff = Date.now() - config.retentionDays * 86_400_000;
 
-    let jobs: Promise<boolean>[];
+    let jobs: Promise<Ingested>[];
     let validators: Pick<Source, "etag" | "last_modified"> = { etag: null, last_modified: null };
     if (source.mode === "feed" && source.feed_url) {
       // A conditional GET: an unchanged feed answers 304 with no body.
@@ -96,7 +106,7 @@ export async function crawlSource(source: Source): Promise<number> {
       const res = await get(source.feed_url, { maxBytes: LIMITS.feedBytes, headers });
       if (res.status === 304) {
         store.updateSource(source.id, { last_crawled_at: now(), last_error: null });
-        finish(source, started, { outcome: "unchanged", items: 0, new_articles: 0, failed_articles: 0, error: null });
+        finish(source, started, { outcome: "unchanged", items: 0, new_articles: 0, linked_articles: 0, failed_articles: 0, error: null });
         return 0;
       }
       validators = { etag: res.header("etag"), last_modified: res.header("last-modified") };
@@ -113,7 +123,9 @@ export async function crawlSource(source: Source): Promise<number> {
 
     // One failed article costs that article, not the source.
     const results = await Promise.allSettled(jobs);
-    const added = results.filter((r) => r.status === "fulfilled" && r.value).length;
+    const count = (v: Ingested) => results.filter((r) => r.status === "fulfilled" && r.value === v).length;
+    const added = count("new");
+    const linked = count("linked");
     const rejected = results.filter((r) => r.status === "rejected");
     const failed = rejected.length;
     const allFailed = failed > 0 && !added && failed === results.length;
@@ -129,6 +141,7 @@ export async function crawlSource(source: Source): Promise<number> {
       outcome: allFailed ? "failed" : "ok",
       items: results.length,
       new_articles: added,
+      linked_articles: linked,
       failed_articles: failed,
       // A partly failed run still says why, without marking the source unhealthy.
       error: error ?? (failed ? `${failed} of ${results.length} articles failed: ${message(rejected[0].reason)}` : null),
@@ -143,7 +156,7 @@ export async function crawlSource(source: Source): Promise<number> {
       last_error: message(e),
       ...(keep ? {} : { mode: null, feed_url: null, etag: null, last_modified: null }),
     });
-    finish(source, started, { outcome: "failed", items: 0, new_articles: 0, failed_articles: 0, error: message(e) });
+    finish(source, started, { outcome: "failed", items: 0, new_articles: 0, linked_articles: 0, failed_articles: 0, error: message(e) });
     return 0;
   }
 }

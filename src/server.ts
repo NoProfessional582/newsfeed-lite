@@ -7,11 +7,14 @@ import * as store from "./db.ts";
 import { crawlAll, discoverSource, status } from "./crawler.ts";
 import { deleteImages } from "./images.ts";
 import { startScheduler } from "./scheduler.ts";
-import { embedPending } from "./embed.ts";
+import { embedPending, embedQuery } from "./embed.ts";
 import { forYou, profile } from "./recommend.ts";
 import { search } from "./search.ts";
 import { CursorExpiredError } from "./snapshots.ts";
 import { ParamError, parseLimit, parseSince } from "./params.ts";
+import * as studio from "./studio/store.ts";
+import { studioHooks, studioRoutes } from "./studio/routes.ts";
+import { archiveNow } from "./studio/archive.ts";
 
 const app = new Hono();
 
@@ -25,7 +28,7 @@ app.use("*", async (c, next) => {
   if (c.req.method !== "GET" && c.req.method !== "HEAD") {
     const origin = c.req.header("origin");
     if (origin && !allowedHosts.has(origin.replace(/^https?:\/\//, ""))) return c.json({ error: "Cross-origin request refused" }, 403);
-    const hasBody = c.req.method === "POST" || c.req.method === "PATCH";
+    const hasBody = c.req.method === "POST" || c.req.method === "PATCH" || c.req.method === "PUT";
     if (hasBody && !/^application\/json\b/i.test(c.req.header("content-type") ?? "")) {
       return c.json({ error: "Expected application/json" }, 415);
     }
@@ -65,9 +68,9 @@ app.get("/api/articles", async (c) => {
   const after = c.req.query("after") || undefined;
   const sort = c.req.query("sort") === "oldest" ? ("oldest" as const) : ("newest" as const);
   const view = c.req.query("view");
-  const filter = { source, since, limit, unread: c.req.query("unread") === "1", saved: view === "saved" };
+  const filter = { source, since, limit, unread: c.req.query("unread") === "1", saved: view === "saved", ideas: view === "ideas" };
   try {
-    // A search ranks by relevance in every view; Saved only narrows it to saved articles.
+    // A search ranks by relevance in every view; Saved and Ideas only narrow it.
     if (q) return c.json(await search({ ...filter, q, after }));
     if (view === "foryou") return c.json(forYou({ ...filter, after }));
     return c.json(store.listArticles({ ...filter, sort, after: after ? store.parseKeyset(after) : undefined }));
@@ -83,20 +86,55 @@ app.get("/api/articles/:id", (c) => {
   return a ? c.json(a) : c.json({ error: "No such article" }, 404);
 });
 
+const IDEA_NOTE_MAX = 2000;
+
 app.post("/api/articles/:id/feedback", async (c) => {
-  type Body = { rating?: unknown; hidden?: unknown; click?: unknown; saved?: unknown };
+  type Body = { rating?: unknown; hidden?: unknown; click?: unknown; saved?: unknown; idea?: unknown };
   const body = await c.req.json<Body>().catch((): Body => ({}));
   const change: store.FeedbackChange = {};
   if (body.rating === -1 || body.rating === 0 || body.rating === 1) change.rating = body.rating;
   if (typeof body.hidden === "boolean") change.hidden = body.hidden;
   if (body.click === true) change.click = true;
   if (typeof body.saved === "boolean") change.saved = body.saved;
+  if (body.idea === false) change.idea = false;
+  else if (body.idea !== undefined) {
+    const idea = (body.idea === true ? {} : body.idea) as { note?: unknown } | null;
+    if (!idea || typeof idea !== "object") return c.json({ error: "idea must be false, true or { note }" }, 400);
+    if (idea.note != null && typeof idea.note !== "string") return c.json({ error: "idea.note must be text" }, 400);
+    const note = (idea.note ?? "").trim();
+    if (note.length > IDEA_NOTE_MAX) return c.json({ error: `idea.note is limited to ${IDEA_NOTE_MAX} characters` }, 400);
+    change.idea = { note: note || null };
+  }
   if (!Object.keys(change).length) return c.json({ error: "Nothing to record" }, 400);
-  if (!store.recordFeedback(Number(c.req.param("id")), change)) return c.json({ error: "No such article" }, 404);
+  const articleId = Number(c.req.param("id"));
+  try {
+    // The Studio post follows the flag, so the board and /api/ideas agree.
+    if (change.idea === false) studio.unflagIdea(articleId);
+    else if (change.idea) studio.createPost(articleId, change.idea.note);
+  } catch (e) {
+    if (e instanceof studio.StudioError) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+  if (!store.recordFeedback(articleId, change)) return c.json({ error: "No such article" }, 404);
   // A reaction to an article the model hasn't reached yet gets its vector in the background.
   void embedPending().catch((e) => console.error("[embed] failed:", e));
   return c.body(null, 204);
 });
+
+// LinkedIn post ideas, newest first. Read from the reaction record, so an idea
+// outlives its article. `since` (an ISO time from a previous idea's flagged_at) returns only newer ones.
+app.get("/api/ideas", (c) => {
+  const since = c.req.query("since")?.trim() || undefined;
+  if (since && Number.isNaN(Date.parse(since))) return c.json({ error: "since must be an ISO date-time" }, 400);
+  // Stored times are toISOString() output, so normalise before comparing them as strings.
+  return c.json(studio.listIdeas(since && new Date(since).toISOString()));
+});
+
+app.route("/api/studio", studioRoutes);
+// Studio's search and "posted about this" use the same model as the feed. Embedding changed posts runs
+// in the background after the route that changed them.
+studioHooks.embedText = embedQuery;
+studioHooks.onPostsChanged = () => void embedPending().catch((e) => console.error("[embed] failed:", e));
 
 app.get("/api/profile", (c) => c.json(profile()));
 
@@ -193,11 +231,11 @@ app.use(
   }),
 );
 
-// transformers.js caches downloads only when the fetch response is instanceof Response.
-serve({ fetch: app.fetch, port: config.port, hostname: "127.0.0.1", overrideGlobalObjects: false }, ({ port }) => {
+serve({ fetch: app.fetch, port: config.port, hostname: "127.0.0.1" }, ({ port }) => {
   console.log(`newsfeed-lite on http://localhost:${port}`);
 });
 
 startScheduler();
+archiveNow();
 // Backfill vectors for articles stored before embeddings existed, or while the model was failing.
 void embedPending().catch((e) => console.error("[embed] failed:", e));

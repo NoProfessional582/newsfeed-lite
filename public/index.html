@@ -52,7 +52,8 @@
   .brand em { color: var(--terracotta); font-weight: 500; }
   .brand svg { flex: none; }
   /* Second header row: what's shown, as opposed to the navigation and actions above it. */
-  .filters { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  /* min-width: 0, or the row refuses to shrink below its widest content (a long source name) and widens the page on phones. */
+  .filters { flex: 1 1 100%; min-width: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .search { flex: 1 1 220px; max-width: 460px; }
   input[type=search], input[type=url], select {
     width: 100%; padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--panel); }
@@ -254,6 +255,24 @@
   #gridNew .meta .new-tag { display: none; }
   .icon-btn[data-save][aria-pressed="true"] { color: var(--terracotta); }
   .icon-btn[data-save][aria-pressed="true"] svg { fill: currentColor; }
+  .icon-btn[data-idea][aria-pressed="true"] { color: var(--ochre); }
+  .icon-btn[data-idea][aria-pressed="true"] svg { fill: color-mix(in srgb, var(--ochre) 30%, transparent); }
+  .grid[data-layout="bento"] .t-hero .icon-btn[data-idea][aria-pressed="true"] { color: #e8c47f; }
+  .idea-line { flex: none; display: flex; gap: 8px; align-items: baseline; min-width: 0; padding: 0 16px 6px; font-size: 13px; }
+  .idea-note.empty { color: var(--muted); }
+  .idea-note { min-width: 0; color: var(--ink); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grid[data-layout="bento"] .t-hero .idea-line { position: relative; padding: 0 26px 4px; }
+  .grid[data-layout="bento"] .t-hero .idea-note { color: var(--ink-on); }
+  .grid[data-layout="list"] .idea-line { order: 3; flex-basis: 100%; padding: 0 18px 12px 184px; margin-top: -8px; }
+  @media (max-width: 560px) { .grid[data-layout="list"] .idea-line { padding-left: 120px; } }
+  .idea-dlg { width: min(500px, calc(100vw - 32px)); }
+  .idea-article { font-family: var(--font-display); font-size: 16px; color: var(--ink) !important; margin-bottom: 16px !important; overflow-wrap: anywhere; }
+  .idea-note-label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+  .idea-note-label span { font-weight: 400; color: var(--muted); }
+  #ideaNote { width: 100%; resize: vertical; min-height: 84px; padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--paper); font: inherit; color: inherit; }
+  #ideaNote:focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; }
+  .idea-remove { margin-right: auto; }
+  .idea-remove[hidden] { display: none; }
   .coverage { flex: none; padding: 0 16px 6px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .coverage a { color: var(--ink); font-weight: 600; text-decoration-color: var(--line); text-underline-offset: 2px; }
   .coverage a:hover { color: var(--terracotta); }
@@ -313,8 +332,159 @@
     main { padding: 18px 16px 48px; }
     .status { padding: 0 16px 8px; }
     .search { max-width: none; flex-basis: 100%; }
-    .filters select { flex: 1 1 0; max-width: none; min-width: 0; }
+    /* The two selects share a row; the toggle and sort buttons wrap to the next one. */
+    .filters select { flex: 1 1 140px; max-width: none; min-width: 0; }
   }
+
+  /* ---------------------------------------------------------------- Studio (public/studio.js)
+     Studio replaces the feed while its view is on: app.js puts studio-on on <body>. */
+  .studio { display: none; }
+  body.studio-on .studio { display: block; }
+  body.studio-on .filters, body.studio-on #feed, body.studio-on #notice, body.studio-on #empty, body.studio-on .more { display: none !important; }
+  body.studio-on .layouts, body.studio-on #sort { display: none !important; }
+  .btn.studio-gear { display: none; }
+  body.studio-on .btn.studio-gear { display: grid; }
+  .studio-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .st-search { flex: 1 1 220px; max-width: 360px; min-width: 0; padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font: inherit; font-size: 14px; }
+  .st-search:focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; }
+  .st-results { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+  .st-result .st-snippet { display: block; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+  .st-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ochre); vertical-align: middle; }
+  .st-link { padding: 0; border: 0; background: none; color: var(--terracotta-dark); font: inherit; text-decoration: underline; cursor: pointer; }
+  .st-tabs { display: none; gap: 6px; margin-bottom: 12px; overflow-x: auto; }
+  .st-tabs button { flex: 1 0 auto; padding: 8px 10px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--panel);
+    color: var(--muted); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; }
+  .st-tabs button[aria-selected="true"] { color: var(--ink); background: var(--accent-soft);
+    border-color: color-mix(in oklab, var(--terracotta) 45%, var(--line)); }
+  .st-board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .st-col { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--soft); }
+  .st-col-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 2px 12px; font-size: 17px; }
+  .st-count { font: 500 12px/1 var(--font-mono); color: var(--muted); padding: 4px 7px; border-radius: 99px; background: var(--panel); }
+  .st-col-cards, .st-archive { display: flex; flex-direction: column; gap: 10px; }
+  .st-archive { max-width: 760px; }
+  .st-empty { margin: 4px 2px; color: var(--muted); font-size: 14px; }
+  .st-card { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md);
+    background: var(--panel); color: var(--ink); box-shadow: var(--shadow-card); text-align: left; cursor: pointer; transition: border-color .15s, opacity .15s; }
+  .st-card:hover { border-color: color-mix(in oklab, var(--terracotta) 55%, var(--line)); }
+  .st-card.is-faded { opacity: .5; }
+  .st-card-title { font: 600 15px/1.3 var(--font-display); overflow-wrap: anywhere; }
+  .st-card-meta, .st-card-age { font: 11.5px/1.4 var(--font-mono); color: var(--muted); }
+  .st-card-meta { text-transform: uppercase; letter-spacing: .04em; }
+  .st-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .st-chip { padding: 1px 8px; border-radius: 99px; background: var(--accent-soft); font: 500 11.5px/1.6 var(--font-mono); }
+  .st-tabs[hidden], .st-board[hidden], .st-archive[hidden] { display: none !important; }
+  @media (max-width: 767px) {
+    .st-tabs { display: flex; }
+    .st-board { grid-template-columns: minmax(0, 1fr); }
+    .st-col { display: none; }
+    .st-col.is-active { display: block; }
+  }
+
+  /* The detail drawer: a right-hand dialog on desktop, full screen on phones. */
+  dialog.st-drawer { inset: 0 0 0 auto; margin: 0; width: min(580px, 100vw); max-width: 100vw; height: 100vh; height: 100dvh;
+    max-height: none; border: 0; border-left: 1px solid var(--line); border-radius: 0; }
+  dialog.st-drawer[open] { display: flex; flex-direction: column; }
+  .st-drawer-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 20px 28px; }
+  .st-article { font: 600 18px/1.3 var(--font-display); margin: 0 0 4px; overflow-wrap: anywhere; }
+  .st-article a { color: var(--ink); text-decoration-color: var(--line); text-underline-offset: 2px; }
+  .st-article a:hover { color: var(--terracotta); }
+  .st-source { margin: 0 0 14px; font: 12px/1.4 var(--font-mono); color: var(--muted); }
+  .st-label { display: block; font-weight: 600; font-size: 14px; margin: 14px 0 6px; }
+  .st-label span { font-weight: 400; color: var(--muted); }
+  .st-field { width: 100%; padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--paper); color: inherit; font: inherit; }
+  textarea.st-field { resize: vertical; min-height: 80px; line-height: 1.5; }
+  .st-field:focus-visible { outline: 2px solid var(--terracotta); outline-offset: 2px; }
+  .st-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+  .st-foot { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .st-foot .destructive { margin-right: auto; }
+  .st-box { margin-top: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
+  .st-angle, .st-post { white-space: pre-wrap; font-size: 14px; overflow-wrap: anywhere; }
+  .st-hint { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+  .st-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .st-checks { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 8px; }
+  .st-group { margin-top: 16px; }
+  .st-group-title { font-size: 14px; margin: 0 0 6px; }
+  .st-hint a { color: var(--ink); font-weight: 600; }
+  .st-section-title { font-size: 17px; margin: 24px 0 8px; }
+  .st-angle-card { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
+  .st-angle-card.is-picked { border-color: color-mix(in oklab, var(--terracotta) 60%, var(--line)); background: var(--accent-soft); }
+  .st-angle-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .st-angle-hook { margin: 8px 0 4px; font-weight: 600; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .st-angle-outline { margin: 0; color: var(--muted); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .st-draft-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  @media (max-width: 760px) { .st-draft-grid { grid-template-columns: minmax(0, 1fr); } }
+  .st-meter { margin-top: 8px; font: 12px/1.4 var(--font-mono); }
+  .st-meter.ok { color: var(--moss); }
+  .st-meter.warn { color: var(--ochre); }
+  .st-save-state { min-height: 1.4em; margin: 6px 0 0; font: 12px/1.4 var(--font-mono); color: var(--muted); }
+  .st-save-state.err { color: var(--danger); }
+  .st-preview { min-height: 160px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel);
+    box-shadow: var(--shadow-card); font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .st-preview .st-fold { color: var(--muted); font-weight: 600; }
+  .st-preview .st-rest { opacity: .45; }
+  .st-preview .st-preview-tags { color: var(--terracotta-dark); }
+  .st-preview-empty { color: var(--muted); font-style: italic; }
+  .st-versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .st-version { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); font-size: 13px; }
+  .st-version-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 12px/1.4 var(--font-mono); color: var(--muted); }
+  .st-version p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* Settings */
+  dialog.st-settings-dlg { width: min(640px, calc(100vw - 32px)); }
+  .st-settings h3 { font-size: 17px; margin: 22px 0 4px; }
+  .st-settings h3:first-child { margin-top: 0; }
+  .st-settings textarea.st-field { margin-top: 6px; }
+  .st-rows { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .st-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 8px; align-items: start; }
+  .st-add { margin-top: 8px; }
+  .st-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .st-grid3 .st-label { margin-top: 10px; }
+  .st-settings-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 24px; }
+  .st-settings-foot .st-hint { margin-right: auto; }
+  .st-settings-foot .st-hint.err { color: var(--danger); }
+  @media (max-width: 560px) {
+    .st-row { grid-template-columns: minmax(0, 1fr); }
+    .st-grid3 { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  /* AI jobs: spinners, warnings, failures, refined angles and the refine box */
+  .st-running { display: inline-flex; align-items: center; gap: 6px; font: 12px/1.4 var(--font-mono); color: var(--muted); }
+  .st-running.st-job { display: flex; margin: 0 0 14px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--accent-soft); color: var(--ink); font-size: 13px; }
+  .st-spin { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line);
+    border-top-color: var(--terracotta); animation: st-spin .8s linear infinite; }
+  @keyframes st-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .st-spin { animation-duration: 2.4s; } }
+  .st-busy { color: var(--ochre); font-weight: 600; }
+  .st-warn, .st-error { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-md); font-size: 13px; }
+  .st-warn { border: 1px solid color-mix(in oklab, var(--ochre) 60%, var(--line)); background: color-mix(in oklab, var(--ochre) 14%, var(--paper)); }
+  .st-error { border: 1px solid color-mix(in oklab, var(--danger) 60%, var(--line)); background: var(--paper); }
+  .st-warn p, .st-error p { margin: 0 0 6px; }
+  .st-warn .btn { margin-top: 4px; }
+  .st-error-text { margin: 0; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.4 var(--font-mono); color: var(--muted); }
+  .st-summary { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .st-summary p { margin: 4px 0 0; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .st-top { justify-content: flex-start; margin: 10px 0 0; }
+  .st-depth-1 { margin-left: 18px; }
+  .st-similar { margin-top: 10px; }
+  .st-similar p { margin: 0 0 4px; }
+  .st-similar-slot:empty { display: none; }
+
+  /* Suggested positions for About me, at Approved and Posted */
+  .st-positions { margin-top: 18px; }
+  .st-pos-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .st-pos { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel); font-size: 14px; }
+  .st-pos-text { min-width: 0; overflow-wrap: anywhere; }
+  .st-pos .st-actions { margin: 0; }
+  .st-depth-2 { margin-left: 36px; }
+  .st-depth-3 { margin-left: 54px; }
+  .st-refined { margin: 6px 0 0; font: 12px/1.4 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
+  .st-refine { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); }
+  .st-refine .st-label { margin-top: 0; }
+  .st-refine textarea.st-field { min-height: 56px; }
+  .st-field:disabled, .st-field[readonly] { opacity: .7; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -328,12 +498,14 @@
       <button data-view="latest" aria-pressed="true">Latest</button>
       <button data-view="foryou" aria-pressed="false">For you</button>
       <button data-view="saved" aria-pressed="false">Saved</button>
+      <button data-view="studio" aria-pressed="false" title="Turn flagged articles into LinkedIn posts">Studio</button>
     </div>
     <div class="seg icons layouts" role="group" aria-label="Layout">
       <button data-layout="bento" aria-pressed="false" aria-label="Bento layout" title="Bento"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="11" height="11" rx="2"/><rect x="17" y="3" width="4" height="11" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/><rect x="13" y="17" width="8" height="4" rx="1.5"/></svg></button>
       <button data-layout="grid" aria-pressed="false" aria-label="Grid layout" title="Grid"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg></button>
       <button data-layout="list" aria-pressed="false" aria-label="List layout" title="List"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="6" height="5" rx="1.5"/><rect x="3" y="15" width="6" height="5" rx="1.5"/><path d="M12 5.5h9M12 8h6M12 16.5h9M12 19h6"/></svg></button>
     </div>
+    <button class="btn theme studio-gear" id="studioSettingsBtn" aria-label="Studio settings" title="Studio settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <button class="btn theme" id="theme"><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
     <button class="btn" id="profileBtn">Profile</button>
     <button class="btn" id="sourcesBtn">Sources<span class="badge" id="sourcesBadge" hidden></span></button>
@@ -364,7 +536,36 @@
   </div>
   <div class="empty-state" id="empty" hidden></div>
   <div class="more"><button class="btn" id="more" hidden>Load more</button></div>
+  <section class="studio" id="studio" aria-label="Studio">
+    <div class="studio-top">
+      <div class="seg" role="group" aria-label="Board or archive">
+        <button type="button" data-mode="board" aria-pressed="true">Board</button>
+        <button type="button" data-mode="archive" aria-pressed="false">Archive</button>
+      </div>
+      <input type="search" id="studioSearch" class="st-search" placeholder="Search posts and the archive" aria-label="Search Studio" maxlength="200" autocomplete="off">
+    </div>
+    <div class="st-tabs" id="studioTabs" role="tablist" aria-label="Stages" hidden></div>
+    <div class="st-board" id="studioBoard"></div>
+    <div class="st-archive" id="studioArchive" hidden></div>
+    <div class="st-results" id="studioResults" aria-label="Search results" hidden></div>
+  </section>
 </main>
+
+<dialog class="st-drawer" id="studioDrawer" aria-labelledby="studioDrawerTitle">
+  <div class="dlg-head">
+    <h2 id="studioDrawerTitle">Idea</h2>
+    <button class="btn" id="studioDrawerClose">Close</button>
+  </div>
+  <div class="st-drawer-body" id="studioDrawerBody"></div>
+</dialog>
+
+<dialog class="st-settings-dlg" id="studioSettingsDlg" aria-labelledby="studioSettingsTitle">
+  <div class="dlg-head">
+    <h2 id="studioSettingsTitle">Studio settings</h2>
+    <button class="btn" id="studioSettingsClose">Close</button>
+  </div>
+  <form class="dlg-body st-settings" id="studioSettingsForm"></form>
+</dialog>
 
 <dialog id="dlg" aria-labelledby="dlgTitle">
   <div class="dlg-head">
@@ -401,8 +602,23 @@
   </form>
 </dialog>
 
+<dialog class="confirm idea-dlg" id="ideaDlg" aria-labelledby="ideaTitle" aria-describedby="ideaArticle">
+  <form method="dialog">
+    <h2 id="ideaTitle">Send to Studio</h2>
+    <p id="ideaArticle" class="idea-article"></p>
+    <label class="idea-note-label" for="ideaNote">Notes <span>(optional)</span></label>
+    <textarea id="ideaNote" rows="4" maxlength="2000" placeholder="What caught your eye, or the point you'd want to make"></textarea>
+    <div class="confirm-actions">
+      <button class="btn danger idea-remove" value="remove" id="ideaRemove" hidden>Remove from Studio</button>
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn primary" value="save" id="ideaSave">Send to Studio</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status" popover="manual"><span id="toastText"></span><button id="toastUndo">Undo</button></div>
 
 <script src="/app.js"></script>
+<script src="/studio.js"></script>
 </body>
 </html>

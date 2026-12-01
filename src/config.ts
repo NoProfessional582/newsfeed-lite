@@ -2,7 +2,8 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const ROOT = resolve(import.meta.dirname, "..");
-export const DATA_DIR = join(ROOT, "data");
+// NEWSFEED_DATA_DIR lets tests use a throwaway database instead of the real one.
+export const DATA_DIR = process.env.NEWSFEED_DATA_DIR || join(ROOT, "data");
 export const IMAGE_DIR = join(DATA_DIR, "images");
 mkdirSync(IMAGE_DIR, { recursive: true });
 
@@ -33,11 +34,15 @@ const defaults: Config = {
 };
 
 function load(): Config {
+  let loaded: Config;
   try {
-    return { ...defaults, ...JSON.parse(readFileSync(join(ROOT, "config.json"), "utf8")) };
+    loaded = { ...defaults, ...JSON.parse(readFileSync(join(ROOT, "config.json"), "utf8")) };
   } catch {
-    return defaults;
+    loaded = defaults;
   }
+  // NEWSFEED_PORT lets a second copy run beside the usual one, such as a test instance on its own data.
+  const port = Number(process.env.NEWSFEED_PORT);
+  return port > 0 ? { ...loaded, port } : loaded;
 }
 
 export const config = load();

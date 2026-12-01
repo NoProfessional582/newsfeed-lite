@@ -55,6 +55,9 @@ headless run, for example from a Windows scheduled task, use `npm run crawl`.
 
 - **Saved:** the bookmark on a card keeps it under **Saved**, sorted by when you saved it. Saved
   articles are exempt from `retentionDays` pruning. They're still deleted with their source.
+- **Post ideas:** the lightbulb on a card sends the article to **Studio**, where it becomes a LinkedIn
+  post. Flagged articles are exempt from pruning, and the post outlives the article, even when its
+  source is removed. See [Studio](#studio-linkedin-posts) below.
 - **Read state:** articles you've opened are dimmed and marked "opened". **Unread only** leaves
   them out of every view.
 - **Story groups:** when several sites report the same story, only the first report gets a card. The
@@ -69,6 +72,125 @@ headless run, for example from a Windows scheduled task, use `npm run crawl`.
   words are in the headline. Matches on meaning alone are labelled "Related to your search" and need
   a similarity of 0.4 (`src/search.ts`). Results are ordered by relevance in every view. If the model
   can't load, search falls back to plain keyword matching.
+
+## Studio (LinkedIn posts)
+
+Studio turns a flagged article into a LinkedIn post. The lightbulb on a card adds the article to the
+board. Local AI CLIs write the angles and drafts, and you make the decisions. Studio replaces the
+old Ideas view. Existing flagged ideas were moved onto the board once, with their notes and dates.
+
+### The board
+
+Posts move through five stages: **Idea → Angle → Draft → Approved → Posted**.
+
+| Stage | What you do |
+|---|---|
+| Idea | Add a note, choose a post type and audience, and write your take. Then generate angles. |
+| Angle | Use an angle, refine it, edit it, or write your own. **Approve angle** is gate 1. |
+| Draft | Edit the draft by hand, ask for a revision, or restore an earlier version. **Approve draft** is gate 2. |
+| Approved | Copy the post and the first comment, then mark it as posted, optionally with the LinkedIn URL. |
+| Posted | The post stays here until it archives. |
+
+Moving forward only happens through the buttons in the detail panel, so a gate can't be skipped.
+**Back** moves a post one stage and keeps everything, but clears that stage's approval. **Delete**
+removes a post for good, after a confirmation. Deleting an idea also removes its flag on the feed.
+
+### Post types and audiences
+
+A post is either **Commentary** or **Experience**. You choose when the idea moves to Angle. Each type
+asks a different question:
+
+| Type | Question |
+|---|---|
+| Commentary | What did you think of the article? |
+| Experience | What experience would you like to discuss? |
+
+For an Experience post, the AI uses only what you wrote in your take. It's told never to invent
+experiences, employers, numbers or quotes about you, and to say less rather than embellish.
+
+Each post has one audience, picked from a list in settings. The defaults are **Hiring managers** and
+**Potential customers**.
+
+### Profile
+
+The Studio settings page holds the profile that every prompt uses:
+
+| Setting | Meaning |
+|---|---|
+| About me | Your background. It grows when you accept suggestions from approved posts. |
+| Voice rules | Style rules for the AI, in your own words. |
+| Pillars | Topics a post can sit under. Each has a name and a description. The defaults are *AI best practices* and *AI in business*. |
+| Audiences | Who a post is for. Each has a name and a description. |
+| Length target | Default 1,000–1,400 characters. The character meter is green inside the range and amber outside. It never blocks. |
+| Archive after | Days before a posted post is archived. Default 14. |
+
+The same page sets the default provider, a model for each provider (blank means the CLI's own
+default), the providers compare mode uses, and the job timeout (default 300 seconds).
+
+### AI providers
+
+| Provider | CLI | Notes |
+|---|---|---|
+| Gemini | `agy` | The default |
+| Claude | `claude` | |
+| Codex | `codex` | |
+
+Each CLI must be installed and signed in on this machine. A call uses that CLI's plan quota, and a
+call typically takes 10 seconds to 2 minutes. A call that runs past the job timeout is stopped.
+A post runs one AI job at a time, except that compare mode runs one angles job per provider. At most
+4 jobs run across the app at once.
+
+Only the article URL is sent. The CLI runs headless in an empty temporary folder, fetches the
+article with its own web tools, and returns JSON that matches a schema. The angles and draft
+results say whether the article was read, with a short summary of what the agent found. If it
+couldn't read the article, the card shows a warning. You can then retry, try another provider, or go
+ahead anyway.
+
+When a call fails, the last part of the CLI's error output is kept on the job. An expired sign-in
+shows up there. Run that CLI once in a terminal to sign in again.
+
+**Compare mode** asks all three providers for angles at once, one job each, and shows the results
+side by side, grouped by model.
+
+These are the exact command lines the app runs (from `src/studio/providers.ts`). `[...]` marks
+optional parts:
+
+| Provider | Command | Prompt |
+|---|---|---|
+| Gemini | `agy --output-format json --json-schema <schema> [--model <m>] -p="Read prompt.md in this folder and follow its instructions exactly."` | Written to `prompt.md` in the job's folder |
+| Claude | `claude -p --output-format json --json-schema <schema> --tools WebFetch,WebSearch --allowedTools WebFetch,WebSearch --no-session-persistence [--model <m>]` | Sent on stdin |
+| Codex | `codex --search exec --skip-git-repo-check --ephemeral -s read-only --output-schema schema.json -o last.json [-m <m>] -` | Sent on stdin |
+
+Gemini reads its prompt from a file because Windows caps a command line at about 32,000 characters.
+Codex's `--search` is a top-level flag, so it comes before `exec`.
+
+### Revisions and versions
+
+Every draft is kept as a version. To revise, write an instruction, and the AI rewrites the current
+draft, including any edits you made by hand. Hand edits save automatically after a second. A
+revision, or an approval, saves your edits as a version first. The version history lists every
+version, and any of them can be restored.
+
+### Suggestions for About me
+
+After gate 2, a background job reads the approved post and About me. It suggests views the post takes
+that About me doesn't state yet. They appear as **Add to About me?** chips on the Approved stage.
+Accepting one adds it to About me and removes the chip from the post. Dismissing one only removes it
+from the post, and it isn't remembered, so a later job may suggest it again.
+
+### Search and repeats
+
+- **Studio search** covers the board and the archive. It ranks results the same way as feed search.
+- **"Posted about this before"**: when you pick an angle, Studio compares it with the approved, posted
+  and archived posts. If one is close, the app warns: "Close to *title* you posted on date". The
+  check uses a cosine similarity of 0.75 (`DUPLICATE_SIMILARITY` in `src/studio/similar.ts`). It's a
+  warning only and blocks nothing. The threshold is a first guess and hasn't been tuned on real posts.
+
+### Archiving
+
+A posted post is archived once it's older than **Archive after** days. Archiving never deletes
+anything. Archived posts stay searchable, and the archive view lists them, newest first, read only.
+**Unarchive** puts a post back on the board as Posted, with its clock reset.
 
 ## How a preview is built
 
@@ -105,7 +227,7 @@ as a mild 👍. After three reactions, the **For you** view ranks articles by wh
   counts, feed tags you lean toward or avoid (once a tag has two reactions), and how much you like
   each source. It lists every thumb and hide, and each one can be flipped, unhidden or forgotten,
   even after the article itself has been pruned. **Reset profile** forgets every reaction but keeps
-  your saved articles.
+  your saved articles and post ideas.
 
 ### How reactions count
 
@@ -114,6 +236,7 @@ as a mild 👍. After three reactions, the **For you** view ranks articles by wh
 | 👍 | +1 |
 | 👎 | −1 |
 | Hide (with no thumb) | −0.6 |
+| Post idea, not rated | +1 |
 | Saved, not rated | +0.5 |
 | Opened, not rated | +0.3 |
 
@@ -136,7 +259,7 @@ The weights are fixed by hand for now. They're constants at the top of `src/reco
 
 ### API
 
-- `GET /api/articles`: `view` (`latest`, `foryou` or `saved`), `q`, `source`, `days`, `unread=1`,
+- `GET /api/articles`: `view` (`latest`, `foryou`, `saved` or `ideas`), `q`, `source`, `days`, `unread=1`,
   `sort` (`newest`/`oldest`) and `limit` (1-200, default 60; larger values are capped). `days` counts
   back from now (0 or less means no limit; above 3650 counts as 3650). A `limit` that
   isn't a whole number from 1 up, or a `days` that isn't a number, gets HTTP 400. Pages are cursor-based: pass the response's `next` back as
@@ -149,12 +272,49 @@ The weights are fixed by hand for now. They're constants at the top of `src/reco
   out); after that its cursor gets HTTP 410 with `code: "cursor_expired"`, and the caller starts
   again without `after`. The UI does that by reloading from the first page.
 - `POST /api/articles/:id/feedback`: a JSON body with any of `rating` (-1, 0 or 1), `hidden`
-  (boolean), `saved` (boolean) or `click: true`.
+  (boolean), `saved` (boolean), `click: true` or `idea`. `idea` is `{ kind, note }` to flag or edit a
+  post idea (`kind` is `post`, `series` or null; `note` is up to 2,000 characters or null; `true`
+  means both null), or `false` to remove it. Rows in every view carry `idea`, `idea_kind`,
+  `idea_note` and `idea_at`.
+- `GET /api/ideas`: every Studio post still in the Idea stage, newest first, in the same shape as before, each with `url`, `title`, `excerpt`,
+  `source_title`, `kind`, `note`, `flagged_at` and `article_id` (null once the article is gone).
+  `since` (an ISO time, such as the newest `flagged_at` you've already seen) returns only later ones.
 - `GET /api/crawl-log`: recent crawl runs, newest first, each with `source_id`, `source_title`, `at`,
   `outcome`, `items`, `new_articles`, `failed_articles`, `duration_ms` and `error`. Takes `source`,
   `problems=1` (only runs that failed or lost some articles) and `limit` (as for articles).
 - `GET /api/profile`: what the Profile page shows. `PATCH /api/reactions` with `url` and `rating`
   or `hidden` changes one reaction. `POST /api/profile/reset` forgets every reaction except saves.
+
+### Studio API
+
+All routes are under `/api/studio`. Bodies are JSON. Errors are HTTP 400 (bad input), 404 (no such
+post), 409 (a stage or job conflict) or 500, each with an `error` message. Routes that start an AI job
+return HTTP 202 with the job id, and the UI polls the post for its status.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/posts` | The board. `archived=1` lists the archive. `q` searches the board and the archive. |
+| POST | `/posts` | `{article_id, note?}` sends an article to Studio. Returns the existing post if it has one. |
+| GET | `/posts/:id` | One post, with its angles, versions and jobs. |
+| PATCH | `/posts/:id` | Edits `note`, `type`, `audience`, `take`, `draft`, `hashtags` or `first_comment`, where the stage allows. |
+| DELETE | `/posts/:id` | Deletes a post. |
+| POST | `/posts/:id/to-angle` | Idea to Angle. Can set `type`, `audience` and `take`. |
+| POST | `/posts/:id/angles` | `{providers?}` starts one angles job per provider. |
+| POST | `/posts/:id/angles/manual` | `{title, hook, outline}` adds an angle you wrote. |
+| GET | `/posts/:id/similar?text=` | The closest approved, posted or archived post to a text, if it's close enough. |
+| POST | `/angles/:id/refine` | `{instruction, provider?}` refines an angle. |
+| POST | `/posts/:id/approve-angle` | Gate 1. `{angle_id, edits?}` stores the angle and starts the draft job. |
+| POST | `/posts/:id/draft` | Starts the draft job again after the first try failed. Refused once a draft exists. |
+| POST | `/posts/:id/revise` | `{instruction, provider?}` revises the current draft. |
+| POST | `/posts/:id/versions` | `{text}` saves a draft as a new version. |
+| POST | `/posts/:id/versions/:vid/restore` | Makes an earlier version the current draft. |
+| POST | `/posts/:id/approve-draft` | Gate 2. Moves to Approved and starts the About me suggestions job. |
+| POST | `/posts/:id/posted` | `{posted_url?}` marks the post as posted. |
+| POST | `/posts/:id/back` | Moves back one stage. |
+| POST | `/posts/:id/unarchive` | Puts an archived post back on the board. |
+| POST | `/posts/:id/positions/dismiss` | `{text}` removes a suggestion from the post. |
+| POST | `/positions/accept` | `{post_id, text}` adds a suggestion to About me. |
+| GET / PUT | `/settings` | The profile and settings. |
 
 ### Not built yet
 
@@ -170,7 +330,8 @@ The weights are fixed by hand for now. They're constants at the top of `src/reco
 
 `src/mcp.ts` is an MCP server for local agent harnesses such as Hermes Agent, Claude Code or
 Codex. Its `news_*` tools list articles in the latest, For you or Saved views, search, get one
-article, see sources, their health and crawl history, and see what the ranking has learned. With write access
+article, list the LinkedIn post ideas you flagged (`news_list_ideas`), see sources, their
+health and crawl history, and see what the ranking has learned. With write access
 (`NEWSFEED_MCP_ACCESS=write`, off by default) an agent can also rate, save, hide and mark
 articles read, start a crawl, and add, pause or remove sources.
 
@@ -215,6 +376,13 @@ confirm with you first. Hermes can also filter tools per server with `tools.incl
 | `respectRobots` | true | Skip URLs that robots.txt disallows. The file is cached for 24 hours. If it can't be fetched (5xx, 429, timeout), that host waits for a later run |
 | `userAgent` | … | The User-Agent header sent with requests |
 
+### Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NEWSFEED_PORT` | the `port` key | Overrides `port`. Run a second copy beside the usual one by giving it its own port and data folder. |
+| `NEWSFEED_DATA_DIR` | `data/` | Where the database, images and embedding model are kept. Each running copy needs its own. |
+
 ## Safety
 
 - There's no authentication, so the server listens on localhost only.
@@ -238,5 +406,6 @@ src/embed.ts      local sentence embeddings     src/recommend.ts "For you" ranki
 src/cluster.ts    same-story grouping           src/search.ts    semantic + keyword search
 src/snapshots.ts  stable paging of rankings     test/            node:test suites (npm test)
 src/mcp.ts        MCP server (news_* tools)
+src/studio/       Studio: store, routes, AI providers and runner
 public/index.html the UI                        data/            database, images, model (gitignored)
 ```
