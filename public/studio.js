@@ -64,9 +64,9 @@
 
   async function api(path, { method = "GET", body } = {}) {
     const init = { method, headers: {} };
-    if (body !== undefined) {
+    if (method !== "GET" && method !== "HEAD" && method !== "DELETE") {
       init.headers["Content-Type"] = "application/json";
-      init.body = JSON.stringify(body);
+      init.body = JSON.stringify(body ?? {});
     }
     const r = await fetch(`/api/studio${path}`, init);
     if (r.status === 204) return null;

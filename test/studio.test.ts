@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { requestSecurity } from "../src/request-security.ts";
 
 // A throwaway database, so the real one in data/ is never touched. Set before db.ts loads.
 const dir = mkdtempSync(join(tmpdir(), "newsfeed-studio-"));
@@ -40,6 +41,9 @@ const { archivePosted } = await import("../src/studio/archive.ts");
 const { studioRoutes } = await import("../src/studio/routes.ts");
 
 const app = new Hono().route("/api/studio", studioRoutes);
+const secureApp = new Hono()
+  .use("*", requestSecurity(new Set(["localhost:3000"])))
+  .route("/api/studio", studioRoutes);
 const call = (method: string, path: string, body?: unknown) =>
   app.request(path, {
     method,
@@ -154,6 +158,21 @@ test("approve-draft needs a draft; back clears the gate it undoes and keeps the 
   studio.backOne(postId);
   assert.equal(studio.getPostDetail(postId).status, "idea");
   assert.throws(() => studio.backOne(postId), /Idea/);
+});
+
+test("the request guard rejects body-less writes and accepts JSON for back", async () => {
+  const postId = postAt(article(), "draft");
+  const path = `/api/studio/posts/${postId}/back`;
+  const secureCall = (body?: string, contentType?: string) => secureApp.request(path, {
+    method: "POST",
+    headers: { host: "localhost:3000", ...(contentType ? { "content-type": contentType } : {}) },
+    body,
+  });
+
+  assert.equal((await secureCall()).status, 415);
+  const accepted = await secureCall("{}", "application/json");
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json() as { status: string }).status, "angle");
 });
 
 test("approving keeps the approved text in history", () => {

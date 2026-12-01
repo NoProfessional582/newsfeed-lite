@@ -15,6 +15,7 @@ import { ParamError, parseLimit, parseSince } from "./params.ts";
 import * as studio from "./studio/store.ts";
 import { studioHooks, studioRoutes } from "./studio/routes.ts";
 import { archiveNow } from "./studio/archive.ts";
+import { requestSecurity } from "./request-security.ts";
 
 const app = new Hono();
 
@@ -23,16 +24,8 @@ const app = new Hono();
 // - Origin: a cross-site form or no-cors fetch carries the other site's origin.
 // - Content-Type: requiring JSON forces a CORS preflight, which we never answer, on any cross-site write.
 const allowedHosts = new Set([`localhost:${config.port}`, `127.0.0.1:${config.port}`, `[::1]:${config.port}`]);
+app.use("*", requestSecurity(allowedHosts));
 app.use("*", async (c, next) => {
-  if (!allowedHosts.has(c.req.header("host") ?? "")) return c.text("Forbidden host", 403);
-  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-    const origin = c.req.header("origin");
-    if (origin && !allowedHosts.has(origin.replace(/^https?:\/\//, ""))) return c.json({ error: "Cross-origin request refused" }, 403);
-    const hasBody = c.req.method === "POST" || c.req.method === "PATCH" || c.req.method === "PUT";
-    if (hasBody && !/^application\/json\b/i.test(c.req.header("content-type") ?? "")) {
-      return c.json({ error: "Expected application/json" }, 415);
-    }
-  }
   await next();
   // The UI renders text and links taken from other sites' feeds. Scripts come only from our own
   // files, so a hostile javascript: link or injected handler can't run even if one slips through.
