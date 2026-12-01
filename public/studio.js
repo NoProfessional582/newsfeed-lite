@@ -244,7 +244,7 @@
     <p class="st-source">${esc(p.source_title || host(p.article_url))} · ${flaggedLine(p)}</p>`;
 
   const postedLink = (p) =>
-    p.posted_url ? `<p class="st-hint"><a href="${href(p.posted_url)}" target="_blank" rel="noopener noreferrer">Open the live post</a></p>` : "";
+    p.posted_url ? ` · <a href="${href(p.posted_url)}" target="_blank" rel="noopener noreferrer">Open the live post<span class="st-ext" aria-hidden="true"> ↗</span></a>` : "";
 
   const copyButtons = (p) => `<button type="button" class="btn" data-action="copy-post">Copy post</button>
     <button type="button" class="btn" data-action="copy-first" ${p.first_comment ? "" : "disabled"}>Copy first comment</button>`;
@@ -648,8 +648,17 @@
   // ─── Draft: editor, LinkedIn preview, autosave and versions ───────────────
   function previewHtml(text, tags) {
     if (!text.trim()) return `<span class="st-preview-empty">Your post will appear here.</span>`;
-    const shown = esc(text.slice(0, PREVIEW_CHARS));
-    const rest = text.slice(PREVIEW_CHARS);
+    let cut = PREVIEW_CHARS;
+    if (text.length > PREVIEW_CHARS) {
+      for (let i = PREVIEW_CHARS; i >= 0; i--) {
+        if (/\s/.test(text[i])) {
+          cut = i;
+          break;
+        }
+      }
+    }
+    const shown = esc(text.slice(0, cut));
+    const rest = text.slice(cut);
     const body = rest ? `${shown}<span class="st-fold">…see more</span><span class="st-rest">${esc(rest)}</span>` : shown;
     return tags.length ? `${body}\n\n<span class="st-preview-tags">${esc(tags.map((t) => `#${t}`).join(" "))}</span>` : body;
   }
@@ -669,16 +678,25 @@
     el("approveDraftBtn").disabled = !text.trim() || busy();
   }
 
-  function versionHtml(v) {
+  function versionHtml(v, readonly = false) {
     const when = new Date(v.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     const snippet = v.text.length > 160 ? `${v.text.slice(0, 160)}…` : v.text;
     return `<li class="st-version">
       <div class="st-version-head">
-        <span>${esc(v.author === "you" ? "You" : v.author)} · ${esc(when)}</span>
-        <button type="button" class="btn" data-action="restore" data-vid="${v.id}"${off(false)}>Restore</button>
+        <span>${esc(v.author === "you" ? "You" : providerName(v.author))} · ${esc(when)}</span>
+        ${readonly ? "" : `<button type="button" class="btn" data-action="restore" data-vid="${v.id}"${off(false)}>Restore</button>`}
       </div>
       <p>${esc(snippet)}</p>
     </li>`;
+  }
+
+  const readonlyVersionHtml = (v) => versionHtml(v, true);
+
+  function versionHistoryHtml(versions, renderVersion = versionHtml) {
+    return `<details class="st-versions-panel"${versions.length ? " open" : ""}>
+      <summary>Version history (${versions.length})</summary>
+      ${versions.length ? `<ul class="st-versions">${versions.map((v) => renderVersion(v)).join("")}</ul>` : `<p class="st-hint">No versions saved yet.</p>`}
+    </details>`;
   }
 
   // While the draft or a revision is being written, the editor is read-only: an edit would
@@ -688,40 +706,40 @@
   function draftStage(p) {
     const writing = isWriting(p);
     const ro = writing ? " readonly" : "";
-    return `${fetchWarningHtml(p, "draft", false)}<div class="st-draft-grid">
+    return `${fetchWarningHtml(p, "draft", false)}<div class="st-split st-draft-grid">
         <div>
           ${writing ? `<p class="st-hint st-busy" role="status">${esc(providerName(p.running_job.provider))} is writing… editing now would cancel it</p>` : ""}
           <label class="st-label" for="studioDraft">Draft</label>
-          <textarea id="studioDraft" class="st-field st-draft" rows="14" maxlength="6000"${ro} placeholder="Write the post, or edit it here">${esc(p.draft ?? "")}</textarea>
-          <div class="st-meter" id="studioMeter" aria-live="polite"></div>
+          <textarea id="studioDraft" class="st-field" rows="8" maxlength="6000"${ro} placeholder="Write the post, or edit it here">${esc(p.draft ?? "")}</textarea>
+          <div class="st-draft-meta">
+            <div class="st-meter" id="studioMeter" aria-live="polite"></div>
+            <p class="st-save-state" id="saveState" aria-live="polite"></p>
+          </div>
           <label class="st-label" for="studioHashtags">Hashtags <span>(comma separated)</span></label>
           <input id="studioHashtags" class="st-field" type="text" value="${esc(p.hashtags.map((t) => `#${t}`).join(", "))}"${ro}>
           <div class="st-chips" id="studioTags"></div>
           <label class="st-label" for="studioFirst">First comment <span>(where the link goes)</span></label>
-          <textarea id="studioFirst" class="st-field" rows="3" maxlength="2000"${ro}>${esc(p.first_comment ?? "")}</textarea>
-          <p class="st-save-state" id="saveState" aria-live="polite"></p>
+          <textarea id="studioFirst" class="st-field" rows="2" maxlength="2000"${ro}>${esc(p.first_comment ?? "")}</textarea>
         </div>
         <div>
           <div class="st-label">LinkedIn preview</div>
           <div class="st-preview" id="studioPreview"></div>
+          <div class="st-revise">
+            <label class="st-label" for="reviseText">What should change?</label>
+            <textarea id="reviseText" class="st-field" rows="2" maxlength="1000" placeholder="e.g. a shorter hook, or cut the second paragraph"${off(false)}></textarea>
+            <div class="st-actions">
+              <select id="reviseProvider" class="st-field" aria-label="Provider for the revision"${off(false)}>${providerOptions(settings.provider)}</select>
+              <button type="button" id="reviseBtn" class="btn" data-action="revise"${off(false)}>Revise with ${esc(providerName(settings.provider))}</button>
+            </div>
+          </div>
+          <details class="st-approved-angle">
+            <summary>Approved angle</summary>
+            <div class="st-box st-angle">${esc(p.angle ?? "")}</div>
+            ${readSummaryHtml(p, "draft")}
+          </details>
+          ${versionHistoryHtml(p.versions)}
         </div>
-      </div>
-      <div class="st-revise">
-        <h3 class="st-section-title">Revise</h3>
-        <label class="st-label" for="reviseText">What should change?</label>
-        <textarea id="reviseText" class="st-field" rows="3" maxlength="1000" placeholder="e.g. a shorter hook, or cut the second paragraph"${off(false)}></textarea>
-        <div class="st-actions">
-          <select id="reviseProvider" class="st-field" aria-label="Provider for the revision"${off(false)}>${providerOptions(settings.provider)}</select>
-          <button type="button" id="reviseBtn" class="btn" data-action="revise"${off(false)}>Revise with ${esc(providerName(settings.provider))}</button>
-        </div>
-      </div>
-      <details class="st-approved-angle">
-        <summary>Approved angle</summary>
-        <div class="st-box st-angle">${esc(p.angle ?? "")}</div>
-        ${readSummaryHtml(p, "draft")}
-      </details>
-      <h3 class="st-section-title">Version history</h3>
-      ${p.versions.length ? `<ul class="st-versions">${p.versions.map(versionHtml).join("")}</ul>` : `<p class="st-hint">No versions saved yet.</p>`}`;
+      </div>`;
   }
 
   const draftActions = (p) => `<button type="button" class="btn" data-action="save-version"${off(isWriting(p))}>Save version</button>
@@ -785,22 +803,34 @@
   }
 
   // ─── Approved and Posted ──────────────────────────────────────────────────
-  function approvedStage(p) {
-    return `<div class="st-label">The post</div>
-      <div class="st-box st-post">${esc(postText(p))}</div>
-      <div class="st-actions">${copyButtons(p)}</div>
-      ${positionsHtml(p)}
-      <label class="st-label" for="postedUrl">LinkedIn link <span>(optional, once it's live)</span></label>
-      <input id="postedUrl" class="st-field" type="url" placeholder="https://www.linkedin.com/posts/...">`;
+  const firstCommentHtml = (p) => p.first_comment
+    ? `<div class="st-label">First comment</div><div class="st-box st-post">${esc(p.first_comment)}</div>`
+    : "";
+
+  const postBodyHtml = (p) => `<div class="st-label">The post</div>
+    <div class="st-box st-post">${esc(postText(p))}</div>`;
+
+  function publishedSplitHtml(p, controls = "") {
+    return `<div class="st-split">
+      <div>${postBodyHtml(p)}${firstCommentHtml(p)}</div>
+      <div>
+        <div class="st-copy-row">${copyButtons(p)}</div>
+        ${controls}
+        ${positionsHtml(p)}
+      </div>
+    </div>`;
   }
 
+  function approvedStage(p) {
+    return publishedSplitHtml(p, `<label class="st-label" for="postedUrl">LinkedIn link <span>(optional, once it's live)</span></label>
+      <input id="postedUrl" class="st-field" type="url" placeholder="https://www.linkedin.com/posts/...">`);
+  }
+
+  const postedMetaHtml = (p, status) =>
+    `<p class="st-source st-post-meta">Posted ${dateLabel(p.posted_at)} · ${status}${postedLink(p)}</p>`;
+
   function postedStage(p) {
-    return `<p class="st-source">Posted ${dateLabel(p.posted_at)} · ${archiveLine(p)}</p>
-      ${postedLink(p)}
-      <div class="st-label">The post</div>
-      <div class="st-box st-post">${esc(postText(p))}</div>
-      <div class="st-actions">${copyButtons(p)}</div>
-      ${positionsHtml(p)}`;
+    return postedMetaHtml(p, archiveLine(p)) + publishedSplitHtml(p);
   }
 
   // Views the post takes that About me doesn't state. Add appends one to About me; Dismiss drops it.
@@ -833,15 +863,10 @@
     return act(`/posts/${current.id}/positions/dismiss`, { method: "POST", body: { text } });
   }
 
-  // Read-only, with Unarchive.
   function archivedHtml(p) {
-    return `<p class="st-source">Posted ${dateLabel(p.posted_at)} · archived ${dateLabel(p.archived_at)}</p>
-      ${postedLink(p)}
-      <div class="st-label">The post</div>
-      <div class="st-box st-post">${esc(postText(p))}</div>
-      <div class="st-actions">${copyButtons(p)}
+    return postedMetaHtml(p, `archived ${dateLabel(p.archived_at)}`) + publishedSplitHtml(p, `<div class="st-copy-row">
         <button type="button" class="btn primary" data-action="unarchive">Unarchive</button>
-      </div>`;
+      </div>`);
   }
 
   const STAGE_HTML = { idea: ideaStage, angle: angleStage, draft: draftStage, approved: approvedStage, posted: postedStage };
@@ -861,19 +886,24 @@
       .map((c) => `<span class="st-chip">${esc(c)}</span>`)
       .join("");
     return `${READONLY_HINT}
-      ${chips ? `<div class="st-label">Post type &amp; audience</div><div class="st-chips">${chips}</div>` : ""}
-      <div class="st-label">Note</div>
-      ${p.note ? `<div class="st-box st-post">${esc(p.note)}</div>` : `<p class="st-hint">No note.</p>`}
-      <div class="st-label">${esc(QUESTION[p.type] ?? "Take")}</div>
-      ${p.take ? `<div class="st-box st-post">${esc(p.take)}</div>` : `<p class="st-hint">No take written.</p>`}`;
+      <div class="st-split">
+        <div>
+          <div class="st-label">${esc(QUESTION[p.type] ?? "Take")}</div>
+          ${p.take ? `<div class="st-box st-post">${esc(p.take)}</div>` : `<p class="st-hint">No take written.</p>`}
+          <div class="st-label">Note</div>
+          ${p.note ? `<div class="st-box st-post">${esc(p.note)}</div>` : `<p class="st-hint">No note.</p>`}
+        </div>
+        <div>${chips ? `<div class="st-label">Post type &amp; audience</div><div class="st-chips">${chips}</div>` : ""}</div>
+      </div>`;
   }
 
-  function readonlyAngleCardHtml(a, depth) {
+  function readonlyAngleCardHtml(a, depth, approved) {
     const from = a.provider === "manual" ? "Written by you" : providerLabel(a.provider, a.model);
     const indent = depth > 0 ? ` st-depth-${Math.min(depth, 3)}` : "";
     return `<div class="st-angle-card is-muted${indent}">
       <div class="st-angle-head">
         <div><strong>${esc(a.title)}</strong> <span class="st-card-age">${esc(from)}</span></div>
+        ${approved ? '<span class="st-chip">Approved</span>' : ""}
       </div>
       ${a.instruction ? `<p class="st-refined">Refined: “${esc(a.instruction)}”</p>` : ""}
       <p class="st-angle-hook">${esc(a.hook)}</p>
@@ -882,61 +912,52 @@
   }
 
   function angleReadonly(p) {
-    let others = "";
-    if (p.angles?.length) {
-      const groups = angleGroups(p);
-      const cards = groups.length > 1
-        ? groups
-          .map((g) => {
-            const title = g.provider === "manual" ? "Written by you" : providerLabel(g.provider, g.roots[0].model);
-            return `<section class="st-group"><h4 class="st-group-title">${esc(title)}</h4>${angleCardsHtml(p, g.roots, readonlyAngleCardHtml)}</section>`;
-          })
-          .join("")
-        : angleCardsHtml(p, groups[0].roots, readonlyAngleCardHtml);
-      others = `<details class="st-other-angles">
-        <summary>Other angles (${p.angles.length})</summary>
-        ${cards}
-      </details>`;
-    }
+    const card = (a, depth) => readonlyAngleCardHtml(a, depth, angleText(a).trim() === p.angle);
+    const groups = angleGroups(p);
+    const cards = groups.length > 1
+      ? groups.map((g) => {
+        const title = g.provider === "manual" ? "Written by you" : providerLabel(g.provider, g.roots[0].model);
+        return `<section class="st-group"><h4 class="st-group-title">${esc(title)}</h4>${angleCardsHtml(p, g.roots, card)}</section>`;
+      }).join("")
+      : groups.length ? angleCardsHtml(p, groups[0].roots, card) : "";
     return `${READONLY_HINT}
-      <div class="st-label">Approved angle</div>
-      ${p.angle ? `<div class="st-box st-angle">${esc(p.angle)}</div>` : `<p class="st-hint">No approved angle.</p>`}
-      ${others}`;
-  }
-
-  function readonlyVersionHtml(v) {
-    const when = new Date(v.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    const snippet = v.text.length > 160 ? `${v.text.slice(0, 160)}…` : v.text;
-    return `<li class="st-version">
-      <div class="st-version-head"><span>${esc(v.author === "you" ? "You" : v.author)} · ${esc(when)}</span></div>
-      <p>${esc(snippet)}</p>
-    </li>`;
+      <div class="st-split">
+        <div>
+          <div class="st-label">Approved angle</div>
+          ${p.angle ? `<div class="st-box st-angle">${esc(p.angle)}</div>` : `<p class="st-hint">No approved angle.</p>`}
+        </div>
+        <div>
+          <h3 class="st-label">All generated angles (${p.angles.length})</h3>
+          ${cards || '<p class="st-hint">No angles generated.</p>'}
+        </div>
+      </div>`;
   }
 
   function draftReadonly(p) {
     const tags = p.hashtags?.length
       ? `<div class="st-label">Hashtags</div><div class="st-chips">${p.hashtags.map((t) => `<span class="st-chip">#${esc(t)}</span>`).join("")}</div>`
       : "";
-    const comment = p.first_comment
-      ? `<div class="st-label">First comment</div><div class="st-box st-post">${esc(p.first_comment)}</div>`
-      : "";
-    const versions = p.versions?.length
-      ? `<h3 class="st-section-title">Version history</h3><ul class="st-versions">${p.versions.map(readonlyVersionHtml).join("")}</ul>`
-      : "";
     return `${READONLY_HINT}
-      <div class="st-label">Draft</div>
-      ${p.draft ? `<div class="st-box st-post">${esc(p.draft)}</div>` : `<p class="st-hint">No draft text.</p>`}
-      ${tags}
-      ${comment}
-      ${versions}`;
+      <div class="st-split">
+        <div>
+          <div class="st-label">Draft</div>
+          ${p.draft ? `<div class="st-box st-post">${esc(p.draft)}</div>` : `<p class="st-hint">No draft text.</p>`}
+          ${tags}
+          ${firstCommentHtml(p)}
+        </div>
+        <div>${versionHistoryHtml(p.versions, readonlyVersionHtml)}</div>
+      </div>`;
   }
 
   function approvedReadonly(p) {
     return `${READONLY_HINT}
-      ${p.draft_approved_at ? `<p class="st-source">Approved ${dateLabel(p.draft_approved_at)}</p>` : ""}
-      <div class="st-label">The post</div>
-      <div class="st-box st-post">${esc(postText(p))}</div>
-      ${p.first_comment ? `<div class="st-label">First comment</div><div class="st-box st-post">${esc(p.first_comment)}</div>` : ""}`;
+      <div class="st-split">
+        <div>${postBodyHtml(p)}</div>
+        <div>
+          ${firstCommentHtml(p)}
+          ${p.draft_approved_at ? `<p class="st-source st-approved-meta">Approved ${dateLabel(p.draft_approved_at)}</p>` : ""}
+        </div>
+      </div>`;
   }
 
   const READONLY_HTML = { idea: ideaReadonly, angle: angleReadonly, draft: draftReadonly, approved: approvedReadonly };

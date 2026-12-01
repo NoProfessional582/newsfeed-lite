@@ -101,6 +101,7 @@ function freePort(): Promise<number> {
 }
 
 async function assertInViewport(locator: Locator, { width, height }: { width: number; height: number }) {
+  await expect(locator).toBeVisible();
   const box = await locator.boundingBox();
   assert.ok(box, "Expected a visible element with a bounding box");
   expect(box.width).toBeGreaterThan(0);
@@ -177,6 +178,7 @@ try {
         const board = page.locator("#studioBoard");
         const phone = viewport.width <= 767;
         await expect(board.getByRole("region")).toHaveCount(phone ? 1 : stages.length);
+        await assertNoHorizontalOverflow(board);
         for (const selector of ["#status", "#refresh", "#profileBtn", "#sourcesBtn"]) {
           await expect(page.locator(selector)).toBeHidden();
         }
@@ -188,14 +190,12 @@ try {
         await expect(page.locator("#studioSettingsBtn")).toContainText("Settings");
         await page.locator("#studioSettingsBtn").click();
         const settings = page.locator("#studioSettingsDlg");
-        await expect(settings).toBeVisible();
+        await assertInViewport(settings, viewport);
+        await assertInViewport(settings.locator("#studioSettingsClose"), viewport);
         await expect(settings.locator('[data-list="pillars"] textarea[data-desc]').first()).toBeVisible();
         await expect(settings.locator('[data-list="audiences"] textarea[data-desc]').first()).toBeVisible();
         if (!phone) expect(await settings.evaluate(dialog => dialog.getBoundingClientRect().width)).toBeGreaterThan(640);
-        if (viewport.width === 390) {
-          const overflow = await settings.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth);
-          expect(overflow).toBeLessThanOrEqual(1);
-        }
+        await assertNoHorizontalOverflow(settings);
         await settings.locator("#studioSettingsClose").click();
         await page.getByRole("button", { name: "Latest", exact: true }).click();
         for (const selector of ["#status", "#refresh", "#profileBtn", "#sourcesBtn"]) {
@@ -214,7 +214,6 @@ try {
           }
           const list = stage === "Archived" ? page.locator("#studioArchive") : board.getByRole("region", { name: stage, exact: true });
           const card = list.getByRole("button", { name: new RegExp(stageTitle(stage)) });
-          await expect(card).toBeVisible();
           await assertInViewport(card, viewport);
           await card.click();
           await expect(modal).toBeVisible();
@@ -233,7 +232,11 @@ try {
             await checkToast();
           }
           if (stage === "Angle") await checkAngleWorkspace();
+          if (stage === "Draft") await checkDraftWorkspace();
+          if (["Approved", "Posted", "Archived"].includes(stage)) await checkPublishingWorkspace(stage);
           if (stage === "Posted") await checkReadonlyTabs();
+          await assertNoHorizontalOverflow(modal);
+          await assertNoHorizontalOverflow(modalBody);
 
           const box = await assertInViewport(modal, viewport);
           if (phone) {
@@ -258,12 +261,15 @@ try {
           await expect(del).toHaveClass(/\bbtn danger\b/);
           await assertInViewport(del, viewport);
           const action = footerAction[stage];
-          if (!action) return expect(foot.locator(".st-foot-right")).toHaveCount(0);
-          await expect(modal.locator(`[data-action="${action}"]`)).toHaveCount(1);
-          await assertInViewport(foot.locator(`.st-foot-right [data-action="${action}"]`), viewport);
-          expect(await foot.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          if (action) {
+            await expect(modal.locator(`[data-action="${action}"]`)).toHaveCount(1);
+            await assertInViewport(foot.locator(`.st-foot-right [data-action="${action}"]`), viewport);
+          } else {
+            await expect(foot.locator(".st-foot-right")).toHaveCount(0);
+          }
+          await assertNoHorizontalOverflow(foot);
           const tabs = modal.locator("#studioModalTabs");
-          expect(await tabs.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          await assertNoHorizontalOverflow(tabs);
           const last = await assertInViewport(tabs.getByRole("tab").last(), viewport);
           const strip = await tabs.boundingBox();
           expect(last.x + last.width).toBeLessThanOrEqual(strip!.x + strip!.width + 1);
@@ -292,6 +298,20 @@ try {
             expect(second.x).toBeGreaterThanOrEqual(first.x + first.width);
             expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(1);
           }
+        }
+
+        async function assertNoHorizontalOverflow(item: Locator) {
+          expect(await item.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+        }
+
+        async function checkWorkspaceSplit(selector = ".st-split") {
+          const split = modalBody.locator(selector);
+          const columns = split.locator(":scope > div");
+          await expect(columns).toHaveCount(2);
+          const left = columns.first(), right = columns.last();
+          await checkSplit(left, right);
+          await assertNoHorizontalOverflow(split);
+          return { left, right };
         }
 
         async function assertAboveBodyFold(item: Locator) {
@@ -377,6 +397,57 @@ try {
           await expect(cards.nth(1).getByRole("button", { name: "Selected" })).toHaveAttribute("aria-pressed", "true");
         }
 
+        async function checkDraftWorkspace() {
+          const { left, right } = await checkWorkspaceSplit(".st-draft-grid");
+          const preview = right.locator("#studioPreview");
+          await expect(preview.locator(".st-fold")).toHaveText("…see more");
+          await expect(preview.locator(".st-fold")).toHaveCSS("display", "inline-block");
+          await expect(preview.locator(".st-rest")).toHaveCSS("opacity", "0.65");
+          await expect(preview).toHaveCSS("overflow-y", "auto");
+          await expect(right.locator(".st-versions-panel")).toHaveAttribute("open", "");
+          await expect(right.locator(".st-versions")).toHaveCSS("max-height", "180px");
+          await expect(right.locator(".st-versions")).toContainText("Claude");
+          await expect(right.locator(".st-approved-angle")).not.toHaveAttribute("open");
+          await assertInViewport(foot.getByRole("button", { name: "Save version", exact: true }), viewport);
+          if (phone) return;
+          await assertAboveBodyFold(modalBody.locator(".st-warn"));
+          for (const selector of ["#studioDraft", "#studioMeter", "#saveState"]) {
+            await assertAboveBodyFold(left.locator(selector));
+          }
+          for (const selector of ["#studioPreview", "#reviseText", "#reviseProvider", "#reviseBtn"]) {
+            await assertAboveBodyFold(right.locator(selector));
+          }
+        }
+
+        async function checkPublishingWorkspace(stage: string) {
+          const { left, right } = await checkWorkspaceSplit();
+          await expect(left.getByText("First comment", { exact: true })).toBeVisible();
+          const copyPost = right.getByRole("button", { name: "Copy post", exact: true });
+          const copyComment = right.getByRole("button", { name: "Copy first comment", exact: true });
+          const positions = right.getByRole("heading", { name: "Add to About me?" });
+          const row = right.locator(".st-pos");
+          const text = await row.locator(".st-pos-text").boundingBox();
+          const actions = await row.locator(".st-actions").boundingBox();
+          assert.ok(text && actions);
+          expect(actions.x).toBeGreaterThan(text.x + text.width);
+          expect(Math.abs(actions.y - text.y)).toBeLessThanOrEqual(1);
+          const controls = [copyPost, copyComment, positions];
+          if (stage === "Approved") {
+            controls.push(right.locator("#postedUrl"));
+          } else {
+            const meta = modalBody.locator(".st-post-meta");
+            await expect(meta).toHaveText(stage === "Archived" ? /^Posted .* · archived / : /^Posted .* · Archives /);
+            await assertAboveBodyFold(meta.getByRole("link", { name: "Open the live post" }));
+            if (stage === "Archived") controls.push(right.getByRole("button", { name: "Unarchive" }));
+          }
+          if (phone) return;
+          for (const control of controls) await assertAboveBodyFold(control);
+          const postBox = await copyPost.boundingBox(), commentBox = await copyComment.boundingBox();
+          assert.ok(postBox && commentBox);
+          expect(commentBox.x).toBeGreaterThanOrEqual(postBox.x + postBox.width);
+          expect(Math.abs(commentBox.y - postBox.y)).toBeLessThanOrEqual(1);
+        }
+
         // Earlier tabs show only Delete and Back, and nothing in the dialog can be edited.
         async function checkReadonlyTabs() {
           for (const earlier of stages.slice(0, -1)) {
@@ -384,7 +455,25 @@ try {
             await expect(modal.getByRole("tab", { name: earlier, exact: true })).toHaveAttribute("aria-selected", "true");
             await expect(foot.locator(".st-foot-right")).toHaveCount(0);
             await expect(foot.locator("[data-action]")).toHaveCount(2);
-            await expect(modal.locator("input:enabled:not([readonly]), textarea:enabled:not([readonly]), select:enabled")).toHaveCount(0);
+            await expect(modal.locator("input:enabled, textarea:enabled, select:enabled")).toHaveCount(0);
+            const hint = modalBody.locator(".st-readonly-hint");
+            await assertAboveBodyFold(hint);
+            await expect(hint).toHaveCSS("border-radius", "99px");
+            const { left, right } = await checkWorkspaceSplit();
+            await assertNoHorizontalOverflow(modalBody);
+            if (!phone) {
+              await assertAboveBodyFold(left.locator(".st-label").first());
+              await assertAboveBodyFold(right.locator(".st-label, summary").first());
+            }
+            if (earlier === "Angle") {
+              await expect(right.getByRole("heading", { name: "All generated angles (2)" })).toBeVisible();
+              const badge = right.locator(".st-angle-card .st-chip");
+              await expect(badge).toHaveText("Approved");
+              await expect(right.locator(".st-angle-card").filter({
+                has: page.locator(".st-chip", { hasText: "Approved" }),
+              })).toContainText("Start with a clear hypothesis");
+            }
+            if (earlier === "Draft") await expect(right.locator(".st-versions")).toContainText("Claude");
           }
           await modal.getByRole("tab", { name: /^Posted/ }).click();
           await expect(modal.getByRole("tab", { name: /^Posted/ })).toHaveAttribute("aria-selected", "true");
