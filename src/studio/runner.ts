@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { db } from "../db.ts";
-import { fetchArticleText } from "./article.ts";
+import { articleTextFor, fetchArticleText } from "./article.ts";
 import { getProvider, type Provider } from "./providers.ts";
 import { buildPrompt, OUTPUT, type JobKind } from "./prompts.ts";
 import * as studio from "./store.ts";
@@ -99,9 +99,7 @@ export function startJobs(postId: number, kind: JobKind, providers: ProviderName
   // For angles and draft, fetch the article once and share the same prompt across every provider in the batch.
   const prompt: Promise<string> = staticPrompt !== null
     ? Promise.resolve(staticPrompt)
-    : runnerHooks
-        .fetchArticleText(post.article_url)
-        .catch(() => null)
+    : articleTextFor(post, runnerHooks.fetchArticleText)
         .then((articleText) => buildPrompt(kind, { ...promptInput, articleText }));
 
   providers.forEach((provider, i) => {

@@ -15,6 +15,7 @@ export interface Preview {
 
 const EXCERPT_MAX = 400;
 const MIN_SUMMARY = 250;
+export const ARTICLE_TEXT_MAX = 12_000;
 
 function stripSuffix(title: string, siteName: string): string {
   for (const sep of [" | ", " - ", " – ", " — ", " · ", " \\ "]) {
@@ -27,7 +28,9 @@ function stripSuffix(title: string, siteName: string): string {
 
 export function htmlToText(html: string | null): string {
   if (!html) return "";
-  const { document } = parseHTML(`<!doctype html><body>${html}</body>`);
+  const spaced = html.replace(/<\/(?:p|div|li|h[1-6]|blockquote|pre)>|<br\s*\/?>/gi, "$& ");
+  const { document } = parseHTML(`<!doctype html><html><body>${spaced}</body></html>`);
+  for (const el of document.body.querySelectorAll("script, style")) el.remove();
   return (document.body.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 

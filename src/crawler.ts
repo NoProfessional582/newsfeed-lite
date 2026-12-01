@@ -4,7 +4,7 @@ import type { Source } from "./db.ts";
 import { discover, scrapeArticleLinks } from "./discover.ts";
 import { parseFeed, type FeedItem } from "./feed.ts";
 import { get, startRun, FetchError, LIMITS } from "./fetcher.ts";
-import { extractPreview } from "./extract.ts";
+import { ARTICLE_TEXT_MAX, clip, extractPreview, htmlToText } from "./extract.ts";
 import { saveThumbnail, deleteImages } from "./images.ts";
 import { embedPending } from "./embed.ts";
 
@@ -19,6 +19,7 @@ export const status = {
 
 const now = () => new Date().toISOString();
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
+const MIN_FEED_TEXT = 500;
 
 /** Runs discovery for a source and stores the result. */
 export async function discoverSource(source: Source): Promise<Source> {
@@ -41,17 +42,22 @@ const isWebUrl = (u: string) => /^https?:\/\//i.test(u);
  *  `skipped`: nothing changed. */
 type Ingested = "new" | "linked" | "skipped";
 
-/** Files an article stored earlier under this source too. */
-const link = (source: Source, url: string): Ingested => (store.linkArticle(url, source.id) ? "linked" : "skipped");
+/** Files an article stored earlier under this source too and fills in any missing feed text. */
+function link(source: Source, url: string, feedText: string | null): Ingested {
+  if (feedText !== null) store.backfillFeedText(url, feedText);
+  return store.linkArticle(url, source.id) ? "linked" : "skipped";
+}
 
 async function ingest(source: Source, url: string, item?: FeedItem): Promise<Ingested> {
   if (!isWebUrl(url)) return "skipped";
-  if (store.touchSeen(url)) return link(source, url);
+  const content = clip(htmlToText(item?.contentHtml ?? null), ARTICLE_TEXT_MAX);
+  const feedText = content.length >= MIN_FEED_TEXT ? content : null;
+  if (store.touchSeen(url)) return link(source, url, feedText);
   const preview = await extractPreview(url, item);
   if (!preview || !isWebUrl(preview.url)) return "skipped";
   if (preview.url !== url && store.touchSeen(preview.url)) {
     store.markSeen([url], source.id, preview.url); // so the next run skips this link without fetching it
-    return link(source, preview.url);
+    return link(source, preview.url, feedText);
   }
 
   const image = preview.imageUrl ? await saveThumbnail(preview.imageUrl, preview.url) : null;
@@ -65,10 +71,11 @@ async function ingest(source: Source, url: string, item?: FeedItem): Promise<Ing
     author: preview.author,
     published_at: preview.publishedAt,
     categories: preview.categories.length ? JSON.stringify(preview.categories) : null,
+    feed_text: feedText,
   });
   store.markSeen([url, preview.url], source.id, preview.url);
   // Not added means another source stored it while this one was fetching.
-  return added ? "new" : link(source, preview.url);
+  return added ? "new" : link(source, preview.url, feedText);
 }
 
 /** Logs one source's run to the crawl log, its health and the console. */

@@ -1,7 +1,9 @@
-import { clip, extractMainText } from "../extract.ts";
+import { getFeedText } from "../db.ts";
+import { ARTICLE_TEXT_MAX, clip, extractMainText } from "../extract.ts";
 import { tryGet, type FetchResult, type GetOptions } from "../fetcher.ts";
+import type { Post } from "./store.ts";
 
-export const ARTICLE_TEXT_MAX = 12_000;
+export { ARTICLE_TEXT_MAX };
 
 export type ArticleFetcher = (url: string, opts?: GetOptions) => Promise<FetchResult | null>;
 
@@ -35,10 +37,19 @@ export async function fetchArticleText(
   try {
     res = await fetcher(url);
   } catch {
-    // HostLimitError or any unexpected fetch failure falls back to the provider's web tools.
+    // HostLimitError or any unexpected fetch failure lets the caller use a fallback.
     return null;
   }
   if (!res || !/html/i.test(res.contentType)) return null;
   const text = extractMainText(res.text());
   return text ? clipParagraphs(text, maxChars) : null;
+}
+
+/** Prefer fresh page text, then the full text the crawler saved from the feed. */
+export async function articleTextFor(
+  post: Pick<Post, "article_url" | "article_id">,
+  fetchPage = fetchArticleText,
+): Promise<string | null> {
+  const pageText = await fetchPage(post.article_url).catch(() => null);
+  return pageText ?? (post.article_id === null ? null : getFeedText(post.article_id));
 }

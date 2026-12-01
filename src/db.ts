@@ -35,7 +35,7 @@ export interface Article {
   fetched_at: string;
 }
 
-export type NewArticle = Omit<Article, "id" | "fetched_at">;
+export type NewArticle = Omit<Article, "id" | "fetched_at"> & { feed_text?: string | null };
 
 /** Your reaction to one article, keyed by URL. It keeps its own copy of the article's text and
  *  embedding so the profile survives retention pruning. */
@@ -147,6 +147,8 @@ addColumns(
   `UPDATE sources SET last_ok_at = last_crawled_at WHERE last_error IS NULL;
    UPDATE sources SET fail_streak = 1 WHERE last_error IS NOT NULL`,
 );
+// Read each feed body on the next crawl so unchanged feeds can backfill existing articles.
+addColumns("articles", { feed_text: "TEXT" }, `UPDATE sources SET etag = NULL, last_modified = NULL WHERE mode = 'feed'`);
 db.exec(`CREATE INDEX IF NOT EXISTS articles_dup ON articles (dup_of) WHERE dup_of IS NOT NULL`);
 // The article a seen link led to, so a later crawl that meets the link can file the article under its source too.
 addColumns("seen_urls", { article_url: "TEXT" }, `UPDATE seen_urls SET article_url = url WHERE url IN (SELECT url FROM articles)`);
@@ -290,13 +292,25 @@ export function linkArticle(url: string, sourceId: number): boolean {
   );
 }
 
+export function backfillFeedText(url: string, text: string): void {
+  db.prepare(
+    `UPDATE articles SET feed_text = ? WHERE feed_text IS NULL
+     AND url = coalesce((SELECT article_url FROM seen_urls WHERE url = ?), ?)`,
+  ).run(text, url, url);
+}
+
+export function getFeedText(id: number): string | null {
+  const row = db.prepare(`SELECT feed_text FROM articles WHERE id = ?`).get(id) as { feed_text: string | null } | undefined;
+  return row?.feed_text ?? null;
+}
+
 export function insertArticle(a: NewArticle): boolean {
   const r = db
     .prepare(
-      `INSERT INTO articles (source_id, url, title, excerpt, image_path, image_url, author, published_at, categories)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(url) DO NOTHING`,
+      `INSERT INTO articles (source_id, url, title, excerpt, image_path, image_url, author, published_at, categories, feed_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(url) DO NOTHING`,
     )
-    .run(a.source_id, a.url, a.title, a.excerpt, a.image_path, a.image_url, a.author, a.published_at, a.categories);
+    .run(a.source_id, a.url, a.title, a.excerpt, a.image_path, a.image_url, a.author, a.published_at, a.categories, a.feed_text ?? null);
   if (!r.changes) return false;
   db.prepare(`INSERT OR IGNORE INTO article_sources (article_id, source_id) VALUES (?, ?)`)
     .run(r.lastInsertRowid, a.source_id);
