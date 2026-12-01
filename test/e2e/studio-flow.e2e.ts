@@ -16,16 +16,23 @@ let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 async function prepareDatabase(dataDir: string) {
   if (existsSync('data/newsfeed.db')) {
     const db = new DatabaseSync('data/newsfeed.db', { readOnly: true });
+    let hasArticles = false;
     try {
-      db.exec(`VACUUM INTO '${join(dataDir, 'newsfeed.db').replaceAll("'", "''")}'`);
+      const hasArticlesTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'articles'").get();
+      hasArticles = !!hasArticlesTable && Number((db.prepare('SELECT COUNT(*) AS count FROM articles').get() as { count: number }).count) > 0;
+      if (hasArticles) {
+        db.exec(`VACUUM INTO '${join(dataDir, 'newsfeed.db').replaceAll("'", "''")}'`);
+      }
     } finally {
       db.close();
     }
-    for (const name of ['models', 'images']) {
-      const original = resolve('data', name);
-      if (existsSync(original)) await symlink(original, join(dataDir, name), 'dir');
+    if (hasArticles) {
+      for (const name of ['models', 'images']) {
+        const original = resolve('data', name);
+        if (existsSync(original)) await symlink(original, join(dataDir, name), 'dir');
+      }
+      return;
     }
-    return;
   }
 
   process.env.NEWSFEED_DATA_DIR = dataDir;
