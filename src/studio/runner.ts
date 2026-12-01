@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { db } from "../db.ts";
+import { fetchArticleText } from "./article.ts";
 import { getProvider, type Provider } from "./providers.ts";
 import { buildPrompt, OUTPUT, type JobKind } from "./prompts.ts";
 import * as studio from "./store.ts";
@@ -9,6 +10,11 @@ import { getSettings, inTx, NOW, StudioError, type Post, type Provider as Provid
 
 // Runs one AI job: a row in studio_jobs, a temp folder, the provider's CLI, then the result saved.
 // startJob returns at once; the work continues in the background and reports through the row.
+
+/** Overridden in tests so runner tests stay fast and offline. */
+export const runnerHooks: {
+  fetchArticleText: (url: string) => Promise<string | null>;
+} = { fetchArticleText };
 
 const MAX_RUNNING = 4;
 const ERROR_CHARS = 2048;
@@ -72,8 +78,10 @@ export function startJobs(postId: number, kind: JobKind, providers: ProviderName
   checkStart(postId, kind, providers);
   const angle = input.angleId !== undefined ? studio.findAngle(input.angleId) : undefined;
   if (angle && angle.post_id !== postId) throw new StudioError(404, "No such angle on this post");
-  // Every provider gets the same prompt; only the CLI differs.
-  const prompt = buildPrompt(kind, { post, settings, angle, instruction: input.instruction });
+  const promptInput = { post, settings, angle, instruction: input.instruction };
+  const needsArticle = kind === "angles" || kind === "draft";
+  // Non-article jobs build synchronously so missing fields fail before any row is written.
+  const staticPrompt = needsArticle ? null : buildPrompt(kind, promptInput);
 
   const jobIds = inTx(() => {
     // Revise works from the current draft, so an unsaved edit is kept in history first.
@@ -87,6 +95,14 @@ export function startJobs(postId: number, kind: JobKind, providers: ProviderName
       Number(insert.run(postId, kind, provider, input.instruction ?? null, input.angleId ?? null).lastInsertRowid),
     );
   });
+
+  // For angles and draft, fetch the article once and share the same prompt across every provider in the batch.
+  const prompt: Promise<string> = staticPrompt !== null
+    ? Promise.resolve(staticPrompt)
+    : runnerHooks
+        .fetchArticleText(post.article_url)
+        .catch(() => null)
+        .then((articleText) => buildPrompt(kind, { ...promptInput, articleText }));
 
   providers.forEach((provider, i) => {
     void execute({
@@ -136,7 +152,7 @@ interface Execution {
   postId: number;
   kind: JobKind;
   adapter: Provider;
-  prompt: string;
+  prompt: Promise<string>;
   model: string | null;
   timeoutMs: number;
   draftAtStart: string | null;
@@ -146,11 +162,12 @@ interface Execution {
 async function execute(job: Execution): Promise<void> {
   let dir: string | null = null;
   try {
+    const prompt = await job.prompt;
     mkdirSync(TEMP_ROOT, { recursive: true });
     dir = mkdtempSync(join(TEMP_ROOT, `job-${job.jobId}-`));
     const raw = await job.adapter.run({
       cwd: dir,
-      prompt: job.prompt,
+      prompt,
       schema: OUTPUT[job.kind].json,
       model: job.model,
       timeoutMs: job.timeoutMs,

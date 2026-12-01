@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AWS Automated Reasoning Checks | Example Tech</title>
+    <meta name="author" content="Jane Doe" />
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a href="/">Home</a>
+        <a href="/cloud">Cloud</a>
+        <a href="/newsletter">Subscribe to our daily newsletter</a>
+      </nav>
+    </header>
+    <main>
+      <article>
+        <h1>AWS Brings Automated Reasoning to Cloud Policy Checks</h1>
+        <p>Jane Doe is a tech journalist covering cloud architecture and distributed systems for over a decade.</p>
+        <p>
+          Amazon Web Services introduced automated reasoning checks that mathematically verify IAM policies and
+          network routes before teams roll changes out to production. Rather than testing a handful of examples,
+          the solver evaluates every possible request path against formal rules.
+        </p>
+        <h2>How the verification works</h2>
+        <p>
+          Engineers write plain invariants about which principals may reach sensitive buckets. The checker translates
+          account policies into logical constraints and either proves the invariant holds or returns a concrete
+          counterexample showing the exact request that would violate it.
+        </p>
+        <blockquote>
+          <p>Formal proofs catch edge-case permission escalations that unit tests routinely miss.</p>
+        </blockquote>
+        <ul>
+          <li>Detects unintended public access across multi-account boundaries</li>
+          <li>Runs in CI pipelines without deploying live infrastructure</li>
+        </ul>
+        <p>
+          Early adopters reported faster security reviews and fewer late-stage rollbacks because policy mistakes
+          surface during code review instead of after an audit.
+        </p>
+      </article>
+      <aside>
+        <h3>Related stories</h3>
+        <a href="/other">Ten cloud tips you should read next</a>
+      </aside>
+    </main>
+    <footer>Copyright 2026 Example Tech Media. All rights reserved.</footer>
+  </body>
+</html>
