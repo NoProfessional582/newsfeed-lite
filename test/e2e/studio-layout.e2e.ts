@@ -49,6 +49,12 @@ async function seed(dataDir: string) {
       studio.addManualAngle(post.id, {
         title: "Make adoption measurable", hook: "Which outcome would make the change worth keeping?", outline: "Choose a measure before making a change.",
       });
+      if (stage === "Angle") {
+        studio.addManualAngle(post.id, {
+          title: "Share results early", hook: "How soon can a team learn from an experiment?",
+          outline: "Share early results and invite feedback. Use it to adjust the next experiment and agree on what to measure before you scale.",
+        });
+      }
       db.prepare("UPDATE studio_angles SET provider = 'claude' WHERE post_id = ?").run(post.id);
       db.prepare(`INSERT INTO studio_jobs (post_id, kind, provider, status, fetched, source_summary)
         VALUES (?, 'angles', 'claude', 'done', 0, 'Based on the available excerpt.')`).run(post.id);
@@ -222,8 +228,11 @@ try {
           // Each post opens at the top, even after the previous one was scrolled to its end.
           expect(await modalBody.evaluate(node => node.scrollTop)).toBe(0);
           if (stage !== "Archived") await checkFooter(stage);
-          if (stage === "Idea") await checkToast();
-          if (stage === "Angle") await checkFieldWidths();
+          if (stage === "Idea") {
+            await checkIdeaWorkspace();
+            await checkToast();
+          }
+          if (stage === "Angle") await checkAngleWorkspace();
           if (stage === "Posted") await checkReadonlyTabs();
 
           const box = await assertInViewport(modal, viewport);
@@ -273,13 +282,99 @@ try {
           expect(await toast.evaluate(node => getComputedStyle(node).pointerEvents)).toBe("none");
         }
 
-        // Provider pickers shrink to their content; the audience select stays wide, up to 360px.
-        async function checkFieldWidths() {
+        async function checkSplit(left: Locator, right: Locator) {
+          const first = await left.boundingBox(), second = await right.boundingBox();
+          assert.ok(first && second);
+          if (phone) {
+            expect(Math.abs(first.x - second.x)).toBeLessThanOrEqual(1);
+            expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+          } else {
+            expect(second.x).toBeGreaterThanOrEqual(first.x + first.width);
+            expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(1);
+          }
+        }
+
+        async function assertAboveBodyFold(item: Locator) {
+          const bodyBox = await modalBody.boundingBox();
+          assert.ok(bodyBox);
+          const box = await assertInViewport(item, viewport);
+          expect(box.y).toBeGreaterThanOrEqual(bodyBox.y - 1);
+          expect(box.y + box.height).toBeLessThanOrEqual(bodyBox.y + bodyBox.height + 1);
+          return box;
+        }
+
+        async function checkIdeaWorkspace() {
+          const form = modalBody.locator(".st-split.st-form");
+          const setup = form.locator(".st-setup-card");
+          await checkSplit(form.locator(":scope > div").first(), setup);
+          expect(await modalBody.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          if (phone) return;
+          expect(await modalBody.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+          for (const selector of ["#studioQuestion", "#studioTake", "#studioNote", '[aria-label="Post type"]', "#studioAudience", "#studioProvider", "#studioCompare"]) {
+            await assertAboveBodyFold(form.locator(selector));
+          }
+          for (const button of await foot.getByRole("button").all()) {
+            const box = await assertInViewport(button, viewport);
+            const footer = await foot.boundingBox();
+            assert.ok(footer);
+            expect(box.y).toBeGreaterThanOrEqual(footer.y - 1);
+            expect(box.y + box.height).toBeLessThanOrEqual(footer.y + footer.height + 1);
+          }
+        }
+
+        async function checkAngleWorkspace() {
+          const brief = modalBody.locator("details.st-idea-brief");
+          const toolbar = modalBody.locator(".st-angles-bar");
+          const warning = modalBody.locator(".st-warn", { hasText: "couldn't read the article" });
+          const cards = modalBody.locator(".st-angle-grid > .st-angle-branch > .st-angle-card:first-child");
+          const approval = modalBody.locator(".st-approve-angle");
+          const manual = modalBody.locator("details.st-manual-angle");
+          await expect(cards).toHaveCount(3);
+          await expect(brief.locator(".st-chip")).toHaveCount(2);
+          await expect(brief.locator("#studioTake")).toBeHidden();
+          await expect(manual.locator("#manualTitle")).toBeHidden();
+          await expect(cards.locator("details.st-refine:not([open])")).toHaveCount(3);
+          await expect(cards.locator("[data-refine]").first()).toBeHidden();
+          await checkSplit(approval, manual);
+          expect(await modalBody.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+          const cardBoxes = [];
+          for (const card of await cards.all()) {
+            const box = phone ? await card.boundingBox() : await assertAboveBodyFold(card);
+            assert.ok(box);
+            cardBoxes.push(box);
+          }
+          const approvalBox = await approval.boundingBox();
+          assert.ok(approvalBox);
+          expect(approvalBox.y).toBeGreaterThanOrEqual(Math.max(...cardBoxes.map(box => box.y + box.height)));
+          if (phone) {
+            expect(cardBoxes[1].y).toBeGreaterThanOrEqual(cardBoxes[0].y + cardBoxes[0].height);
+            expect(Math.abs(cardBoxes[1].x - cardBoxes[0].x)).toBeLessThanOrEqual(1);
+          } else {
+            for (const item of [brief, toolbar, warning]) await assertAboveBodyFold(item);
+            expect(cardBoxes[1].x).toBeGreaterThanOrEqual(cardBoxes[0].x + cardBoxes[0].width);
+            expect(Math.abs(cardBoxes[2].y - cardBoxes[0].y)).toBeLessThanOrEqual(1);
+            expect(Math.max(...cardBoxes.map(box => box.height)) - Math.min(...cardBoxes.map(box => box.height))).toBeLessThanOrEqual(1);
+          }
+
           const provider = await foot.locator("#approveProvider").boundingBox();
-          expect(provider!.width).toBeLessThan(200);
-          const audience = await modal.locator("#studioAudience").boundingBox();
-          expect(audience!.width).toBeGreaterThan(280);
-          expect(audience!.width).toBeLessThanOrEqual(361);
+          assert.ok(provider);
+          expect(provider.width).toBeLessThan(200);
+          const summary = brief.locator("summary");
+          await summary.click();
+          const audience = await assertInViewport(brief.locator("#studioAudience"), viewport);
+          expect(audience.width).toBeGreaterThan(280);
+          expect(audience.width).toBeLessThanOrEqual(361);
+          await summary.click();
+          await expect(brief.locator("#studioAudience")).toBeHidden();
+
+          await cards.first().getByRole("button", { name: "Use this" }).click();
+          await expect(cards.first()).toHaveClass(/\bis-picked\b/);
+          await expect(cards.first().getByRole("button", { name: "Selected" })).toHaveAttribute("aria-pressed", "true");
+          await expect(approval.locator("#approveText")).toHaveValue(/Start with a clear hypothesis/);
+          await expect(foot.locator("[data-needs-angle]:enabled")).toHaveCount(2);
+          await cards.nth(1).getByRole("button", { name: "Use this" }).click();
+          await expect(cards.first().getByRole("button", { name: "Use this" })).toHaveAttribute("aria-pressed", "false");
+          await expect(cards.nth(1).getByRole("button", { name: "Selected" })).toHaveAttribute("aria-pressed", "true");
         }
 
         // Earlier tabs show only Delete and Back, and nothing in the dialog can be edited.

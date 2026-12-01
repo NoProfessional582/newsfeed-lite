@@ -142,7 +142,15 @@ test("loads the board and opens and closes a post with the current and future ta
   assert.equal(ui.find("#studioModalTitle .st-ext", ui.modal).getAttribute("aria-hidden"), "true");
   assert.equal(ui.tab("idea").getAttribute("aria-selected"), "true");
   assert.equal(ui.tab("idea").disabled, false);
-  assert.ok(ui.find("#studioNote", ui.modal));
+  const form = ui.find(".st-split", ui.body);
+  const take = ui.find("#studioTake", form);
+  assert.equal(ui.find('#studioQuestion[for="studioTake"]', form).nextElementSibling, take);
+  assert.equal(take.getAttribute("rows"), "6");
+  assert.equal(ui.find("#studioNote", take.parentElement!).getAttribute("rows"), "3");
+  const setup = ui.find(".st-setup-card", form);
+  for (const selector of ['[aria-label="Post type"]', 'label[for="studioAudience"]', "#studioAudience", "#studioProvider", "#studioCompare"]) {
+    assert.ok(ui.find(selector, setup));
+  }
   for (const stage of ["angle", "draft", "approved", "posted"]) assert.ok(ui.tab(stage).disabled);
   ui.click("#studioModalClose", ui.modal);
   assert.equal(ui.modal.open, false);
@@ -335,19 +343,60 @@ test("earlier tabs show only Delete and Back in the footer and nothing editable"
   }
 });
 
-test("footer controls stay in step with the body: Use this, the approve provider and the generate picker", async () => {
+test("selecting an angle updates the cards, approval text and footer controls", async () => {
   const ui = boot();
   const angleId = seedPost("Footer sync at Angle", "angle");
   studio.addManualAngle(angleId, { title: "Picked angle", hook: "A hook", outline: "An outline" });
+  studio.addManualAngle(angleId, { title: "Another angle", hook: "A second hook", outline: "Another outline" });
+  studio.addManualAngle(angleId, { title: "One more angle", hook: "A third hook", outline: "One more outline" });
+  database.db.prepare("UPDATE studio_angles SET provider = 'claude' WHERE post_id = ?").run(angleId);
+  database.db.prepare("INSERT INTO studio_jobs (post_id, kind, provider, status, fetched) VALUES (?, 'angles', 'claude', 'done', 0)").run(angleId);
   const ideaId = seedPost("Footer sync at Idea", "idea");
   await ui.showBoard();
 
   await ui.openPost(angleId);
+  const brief = ui.find("details.st-idea-brief", ui.body);
+  assert.equal(brief.hasAttribute("open"), false);
+  assert.match(ui.find("summary", brief).textContent!, /Brief.*Commentary.*Fixture take\s*Edit brief/s);
+  assert.equal(brief.querySelectorAll("summary .st-chip").length, 2);
+  const toolbar = ui.find(".st-angles-bar", ui.body);
+  assert.equal(brief.nextElementSibling, toolbar);
+  assert.equal(ui.find("h3", toolbar).textContent, "Angles");
+  assert.equal(ui.find('[data-action="generate"]', toolbar).classList.contains("primary"), false);
+  const warning = ui.find(".st-warn", ui.body);
+  assert.equal(toolbar.nextElementSibling, warning);
+  assert.match(warning.textContent!, /couldn't read the article/);
+  const grid = ui.find(".st-angle-grid", ui.body);
+  const cards = [...grid.querySelectorAll(".st-angle-card")];
+  assert.equal(cards.length, 3);
+  for (const card of cards) {
+    const refine = ui.find("details.st-refine", card);
+    assert.equal(refine.hasAttribute("open"), false);
+    assert.equal(ui.find("summary", refine).textContent, "Refine this angle");
+    assert.ok(ui.find('[data-action="refine"]', refine));
+  }
+  const split = ui.find(".st-split.st-angle-work", ui.body);
+  assert.equal(grid.nextElementSibling, split);
+  assert.equal(split.firstElementChild?.className, "st-approve-angle");
+  assert.equal(ui.find("details.st-manual-angle", split).hasAttribute("open"), false);
+  const approvalText = ui.find<HTMLTextAreaElement>("#approveText", split);
+  assert.equal(approvalText.getAttribute("rows"), "5");
   const approve = ui.find<HTMLButtonElement>("#approveAngleBtn", ui.foot);
   assert.equal(approve.disabled, true);
-  ui.click('[data-action="use-angle"]', ui.body);
+  const buttons = cards.map(card => ui.find<HTMLButtonElement>('[data-action="use-angle"]', card));
+  buttons[0].click();
   assert.equal(approve.disabled, false);
   assert.equal(ui.find<HTMLButtonElement>('[data-action="approve-manual"]', ui.foot).disabled, false);
+  assert.match(approvalText.value, /Picked angle/);
+  assert.equal(buttons[0].textContent, "Selected");
+  buttons[1].click();
+  assert.match(approvalText.value, /Another angle/);
+  for (const [index, button] of buttons.entries()) {
+    const selected = index === 1;
+    assert.equal(button.textContent, selected ? "Selected" : "Use this");
+    assert.equal(button.getAttribute("aria-pressed"), String(selected));
+    assert.equal(cards[index].classList.contains("is-picked"), selected);
+  }
   ui.change("#approveProvider", "codex");
   assert.equal(approve.textContent, "Approve and draft with Codex");
   ui.click("#studioModalClose", ui.modal);
@@ -358,6 +407,37 @@ test("footer controls stay in step with the body: Use this, the approve provider
   assert.equal(ui.find('[data-action="generate"]', ui.foot).textContent, "Generate angles with Claude");
 });
 
+test("an empty Angle stage opens the manual form and keeps the collapsed brief editable", async () => {
+  const id = seedPost("Write my own angle", "angle");
+  const ui = boot();
+  await ui.showBoard();
+  await ui.openPost(id);
+  const brief = ui.find("details.st-idea-brief", ui.body);
+  assert.equal(brief.hasAttribute("open"), false);
+  assert.equal(ui.find("details.st-manual-angle", ui.body).hasAttribute("open"), true);
+  assert.ok(ui.find('.st-angles-bar .btn.primary[data-action="generate"]', ui.body));
+
+  brief.setAttribute("open", "");
+  ui.edit("#studioNote", "Updated brief note");
+  ui.edit("#studioTake", "Updated brief take");
+  ui.click('[data-type="experience"]', brief);
+  assert.equal(ui.find('[data-type="experience"]', brief).getAttribute("aria-pressed"), "true");
+  ui.click('[data-action="save-form"]', brief);
+  await setImmediate();
+  assert.equal(studio.getPost(id).note, "Updated brief note");
+  assert.equal(studio.getPost(id).take, "Updated brief take");
+  assert.equal(studio.getPost(id).type, "experience");
+  assert.match(ui.find(".st-brief-summary", ui.body).textContent!, /Updated brief take/);
+
+  ui.edit("#manualTitle", "A manual title");
+  ui.edit("#manualHook", "A manual hook");
+  ui.edit("#manualOutline", "A manual outline");
+  ui.click('[data-action="add-angle"]', ui.body);
+  await setImmediate();
+  assert.equal(ui.find("details.st-manual-angle", ui.body).hasAttribute("open"), false);
+  assert.equal(ui.find('.is-picked [data-action="use-angle"][aria-pressed="true"]', ui.body).textContent, "Selected");
+});
+
 test("the modal body scrolls to the top for a new post or stage, and keeps its place on the same stage", async () => {
   const ui = boot();
   const first = seedPost("Scroll first", "angle");
@@ -365,6 +445,7 @@ test("the modal body scrolls to the top for a new post or stage, and keeps its p
   await ui.showBoard();
 
   await ui.openPost(first);
+  ui.find("details.st-idea-brief", ui.body).setAttribute("open", "");
   ui.body.scrollTop = 400;
   ui.click('[data-action="save-form"]', ui.body);   // an in-place action on the same stage
   await setImmediate();

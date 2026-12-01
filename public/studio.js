@@ -309,8 +309,8 @@
       .filter((j) => j.kind === kind && j.status === "done" && (!provider || j.provider === provider));
   }
 
-  function fetchWarningHtml(p, kind, retry, provider = null) {
-    return sourceJobs(p, kind, provider)
+  function fetchWarningHtml(p, kind, retry) {
+    return sourceJobs(p, kind)
       .map((job) => {
         if (job.fetched !== 0) return "";
         const name = esc(providerName(job.provider));
@@ -333,30 +333,33 @@
       .join("");
   }
 
-  function sourceHtml(p, kind, retry, provider = null) {
-    return fetchWarningHtml(p, kind, retry, provider) + readSummaryHtml(p, kind, provider);
+  function sourceHtml(p, kind, retry) {
+    return fetchWarningHtml(p, kind, retry) + readSummaryHtml(p, kind);
   }
 
   // ─── Idea and Angle: the note, post type, take and audience form ──────────
-  // `actions` are the controls under the form (Angle: Save; Idea: the provider picker).
-  function formHtml(p, actions) {
+  function formHtml(p, setupHtml = "") {
     const names = settings.audiences.map((a) => a.name);
     if (p.audience && !names.includes(p.audience)) names.push(p.audience);
     const options = names.map((n) => `<option value="${esc(n)}"${n === p.audience ? " selected" : ""}>${esc(n)}</option>`).join("");
     const types = Object.entries(TYPE_LABEL)
       .map(([t, label]) => `<button type="button" data-type="${t}" aria-pressed="${t === formType}">${label}</button>`)
       .join("");
-    return `<div class="st-form">
-      <label class="st-label" for="studioNote">Note <span>(optional)</span></label>
-      <textarea id="studioNote" class="st-field" rows="5" maxlength="2000" placeholder="What caught your eye, or the point you'd want to make">${esc(p.note ?? "")}</textarea>
-      <div class="st-label">Post type</div>
-      <div class="seg" role="group" aria-label="Post type">${types}</div>
-      <label class="st-label" id="studioQuestion" for="studioTake">${QUESTION[formType]}</label>
-      <textarea id="studioTake" class="st-field" rows="7" maxlength="2000">${esc(p.take ?? "")}</textarea>
-      <label class="st-label" for="studioAudience">Audience</label>
-      <select id="studioAudience" class="st-field"><option value="">Choose an audience</option>${options}</select>
-      ${names.length ? "" : `<p class="st-hint">No audiences yet. Add some in Studio settings.</p>`}
-      <div class="st-actions">${actions}</div>
+    return `<div class="st-split st-form">
+      <div>
+        <label class="st-label" id="studioQuestion" for="studioTake">${QUESTION[formType]}</label>
+        <textarea id="studioTake" class="st-field" rows="${setupHtml ? 6 : 3}" maxlength="2000">${esc(p.take ?? "")}</textarea>
+        <label class="st-label" for="studioNote">Note <span>(optional)</span></label>
+        <textarea id="studioNote" class="st-field" rows="${setupHtml ? 3 : 2}" maxlength="2000" placeholder="What caught your eye, or the point you'd want to make">${esc(p.note ?? "")}</textarea>
+      </div>
+      <div${setupHtml ? ' class="st-setup-card"' : ""}>
+        <div class="st-label">Post type</div>
+        <div class="seg" role="group" aria-label="Post type">${types}</div>
+        <label class="st-label" for="studioAudience">Audience</label>
+        <select id="studioAudience" class="st-field"><option value="">Choose an audience</option>${options}</select>
+        ${names.length ? "" : `<p class="st-hint">No audiences yet. Add some in Studio settings.</p>`}
+        ${setupHtml || `<div class="st-actions"><button type="button" class="btn" data-action="save-form">Save</button></div>`}
+      </div>
     </div>`;
   }
 
@@ -443,7 +446,8 @@
     return startAi(`/posts/${current.id}/angles`, body);
   }
 
-  const ideaStage = (p) => formHtml(p, generatePickHtml());
+  const ideaStage = (p) => formHtml(p, `<div class="st-label">AI generation</div>
+      <div class="st-generate-controls">${generatePickHtml()}</div>`);
 
   const ideaActions = () => `<button type="button" class="btn" data-action="save-form">Save</button>
       <button type="button" class="btn" data-action="to-angle">Move to Angle</button>
@@ -480,60 +484,79 @@
     return `<div class="st-angle-card${on ? " is-picked" : ""}${indent}" data-angle-card="${a.id}">
       <div class="st-angle-head">
         <div><strong>${esc(a.title)}</strong> <span class="st-card-age">${esc(from)}</span></div>
-        <button type="button" class="btn" data-action="use-angle" data-angle="${a.id}" aria-pressed="${on}">Use this</button>
+        <button type="button" class="btn" data-action="use-angle" data-angle="${a.id}" aria-pressed="${on}">${on ? "Selected" : "Use this"}</button>
       </div>
       ${a.instruction ? `<p class="st-refined">Refined: “${esc(a.instruction)}”</p>` : ""}
       <p class="st-angle-hook">${esc(a.hook)}</p>
       <p class="st-angle-outline">${esc(a.outline)}</p>
-      <div class="st-refine">
-        <label class="st-label" for="refine-${a.id}">Refine this angle</label>
-        <textarea id="refine-${a.id}" class="st-field" rows="2" maxlength="1000" data-refine="${a.id}" placeholder="e.g. make the hook a question"${off(false)}></textarea>
-        <div class="st-actions">
-          <select class="st-field" data-refine-provider="${a.id}" aria-label="Provider for this refinement"${off(false)}>${providerOptions(settings.provider)}</select>
-          <button type="button" class="btn" data-action="refine" data-angle="${a.id}"${off(false)}>Refine</button>
+      <details class="st-refine">
+        <summary>Refine this angle</summary>
+        <div class="st-refine-form">
+          <textarea id="refine-${a.id}" class="st-field" rows="2" maxlength="1000" data-refine="${a.id}" aria-label="Refinement instructions" placeholder="e.g. make the hook a question"${off(false)}></textarea>
+          <div class="st-actions">
+            <select class="st-field" data-refine-provider="${a.id}" aria-label="Provider for this refinement"${off(false)}>${providerOptions(settings.provider)}</select>
+            <button type="button" class="btn" data-action="refine" data-angle="${a.id}"${off(false)}>Refine</button>
+          </div>
         </div>
-      </div>
+      </details>
     </div>`;
   }
 
   function angleStage(p) {
     const chosen = p.angles.find((a) => a.id === picked);
     const groups = angleGroups(p);
+    const chips = [TYPE_LABEL[p.type], p.audience]
+      .filter(Boolean)
+      .map((c) => `<span class="st-chip">${esc(c)}</span>`)
+      .join("");
     let list;
-    if (!p.angles.length) {
-      list = `<p class="st-hint">No angles yet. Generate some, or write your own below.</p>`;
+    if (!groups.length) {
+      list = sourceHtml(p, "angles", true) + `<p class="st-hint">No angles yet. Generate some, or write your own below.</p>`;
     } else if (groups.length > 1) {
       // Compare mode: a heading per provider, with what it read and the angles it wrote.
-      list = groups
+      list = fetchWarningHtml(p, "angles", true) + groups
         .map((g) => {
           const title = g.provider === "manual" ? "Written by you" : providerLabel(g.provider, g.roots[0].model);
-          return `<section class="st-group"><h4 class="st-group-title">${esc(title)}</h4>${sourceHtml(p, "angles", true, g.provider)}${angleCardsHtml(p, g.roots)}</section>`;
+          return `<section class="st-group"><h4 class="st-group-title">${esc(title)}</h4>${readSummaryHtml(p, "angles", g.provider)}${angleCardsHtml(p, g.roots)}</section>`;
         })
         .join("");
     } else {
       list = sourceHtml(p, "angles", true) + angleCardsHtml(p, groups[0].roots);
     }
-    return `${formHtml(p, `<button type="button" class="btn" data-action="save-form">Save</button>`)}
-      <h3 class="st-section-title">Angles</h3>
-      <div class="st-actions st-top">${generatePickHtml()}
-        <button type="button" class="btn primary" data-action="generate"${off(false)}>${esc(generateText())}</button>
+    return `<details class="st-idea-brief">
+        <summary>
+          <span class="st-brief-summary">
+            <strong>Brief</strong>${chips}
+            ${p.take ? `<span class="st-brief-take">${esc(p.take)}</span>` : ""}
+            <span class="st-brief-edit">Edit brief</span>
+          </span>
+        </summary>
+        ${formHtml(p)}
+      </details>
+      <div class="st-angles-bar">
+        <h3 class="st-section-title">Angles</h3>
+        <div class="st-generate-controls">${generatePickHtml()}
+          <button type="button" class="btn${p.angles.length ? "" : " primary"}" data-action="generate"${off(false)}>${esc(generateText())}</button>
+        </div>
       </div>
       ${list}
-      <div class="st-manual-angle">
-        <h3 class="st-section-title">Write my own angle</h3>
-        <label class="st-label" for="manualTitle">Title</label>
-        <input id="manualTitle" class="st-field" type="text" maxlength="300">
-        <label class="st-label" for="manualHook">Hook <span>(the opening line or two)</span></label>
-        <textarea id="manualHook" class="st-field" rows="2" maxlength="1000"></textarea>
-        <label class="st-label" for="manualOutline">Outline <span>(two to four points)</span></label>
-        <textarea id="manualOutline" class="st-field" rows="4" maxlength="2000"></textarea>
-        <div class="st-actions"><button type="button" class="btn" data-action="add-angle">Add angle</button></div>
-      </div>
-      <div class="st-approve-angle">
-        <h3 class="st-section-title">Approve angle</h3>
-        <textarea id="approveText" class="st-field" rows="8" placeholder="Pick an angle above, then edit it here">${esc(chosen ? angleText(chosen) : "")}</textarea>
-        <div id="studioSimilar" class="st-similar-slot">${similarHtml()}</div>
-        <p class="st-hint">Approving locks the angle and moves the post to Draft.</p>
+      <div class="st-split st-angle-work">
+        <div class="st-approve-angle">
+          <label class="st-label" for="approveText">Approve angle</label>
+          <textarea id="approveText" class="st-field" rows="5" placeholder="Pick an angle above, then edit it here">${esc(chosen ? angleText(chosen) : "")}</textarea>
+          <div id="studioSimilar" class="st-similar-slot">${similarHtml()}</div>
+          <p class="st-hint">Approving locks the angle and moves the post to Draft.</p>
+        </div>
+        <details class="st-manual-angle"${p.angles.length ? "" : " open"}>
+          <summary>Write my own angle</summary>
+          <label class="st-label" for="manualTitle">Title</label>
+          <input id="manualTitle" class="st-field" type="text" maxlength="300">
+          <label class="st-label" for="manualHook">Hook <span>(the opening line or two)</span></label>
+          <textarea id="manualHook" class="st-field" rows="2" maxlength="1000"></textarea>
+          <label class="st-label" for="manualOutline">Outline <span>(two to four points)</span></label>
+          <textarea id="manualOutline" class="st-field" rows="4" maxlength="2000"></textarea>
+          <div class="st-actions"><button type="button" class="btn" data-action="add-angle">Add angle</button></div>
+        </details>
       </div>`;
   }
 
@@ -583,7 +606,9 @@
     for (const card of el("studioModal").querySelectorAll("[data-angle-card]")) {
       const on = Number(card.dataset.angleCard) === id;
       card.classList.toggle("is-picked", on);
-      card.querySelector("[data-action='use-angle']").setAttribute("aria-pressed", String(on));
+      const button = card.querySelector("[data-action='use-angle']");
+      button.setAttribute("aria-pressed", String(on));
+      button.textContent = on ? "Selected" : "Use this";
     }
     for (const b of el("studioModal").querySelectorAll("[data-needs-angle]")) b.disabled = !a || busy();
   }
