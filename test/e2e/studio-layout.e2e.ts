@@ -101,6 +101,7 @@ function freePort(): Promise<number> {
 }
 
 async function assertInViewport(locator: Locator, { width, height }: { width: number; height: number }) {
+  await expect(locator).toBeVisible();
   const box = await locator.boundingBox();
   assert.ok(box, "Expected a visible element with a bounding box");
   expect(box.width).toBeGreaterThan(0);
@@ -213,7 +214,6 @@ try {
           }
           const list = stage === "Archived" ? page.locator("#studioArchive") : board.getByRole("region", { name: stage, exact: true });
           const card = list.getByRole("button", { name: new RegExp(stageTitle(stage)) });
-          await expect(card).toBeVisible();
           await assertInViewport(card, viewport);
           await card.click();
           await expect(modal).toBeVisible();
