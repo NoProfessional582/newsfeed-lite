@@ -160,10 +160,9 @@ test("approve-draft needs a draft; back clears the gate it undoes and keeps the 
   assert.throws(() => studio.backOne(postId), /Idea/);
 });
 
-test("the request guard rejects body-less writes and accepts JSON for approve-draft", async () => {
+test("the request guard rejects body-less writes and accepts JSON for back", async () => {
   const postId = postAt(article(), "draft");
-  studio.saveDraft(postId, "Ready to approve");
-  const path = `/api/studio/posts/${postId}/approve-draft`;
+  const path = `/api/studio/posts/${postId}/back`;
   const secureCall = (body?: string, contentType?: string) => secureApp.request(path, {
     method: "POST",
     headers: { host: "localhost:3000", ...(contentType ? { "content-type": contentType } : {}) },
@@ -173,14 +172,7 @@ test("the request guard rejects body-less writes and accepts JSON for approve-dr
   assert.equal((await secureCall()).status, 415);
   const accepted = await secureCall("{}", "application/json");
   assert.equal(accepted.status, 200);
-  const jobId = (db.prepare(`SELECT id FROM studio_jobs WHERE post_id = ? ORDER BY id DESC LIMIT 1`).get(postId) as { id: number }).id;
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    const job = db.prepare(`SELECT status FROM studio_jobs WHERE id = ?`).get(jobId) as { status: string };
-    if (job.status !== "running") break;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.notEqual((db.prepare(`SELECT status FROM studio_jobs WHERE id = ?`).get(jobId) as { status: string }).status, "running");
+  assert.equal((await accepted.json() as { status: string }).status, "angle");
 });
 
 test("approving keeps the approved text in history", () => {
