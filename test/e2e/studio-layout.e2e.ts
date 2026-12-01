@@ -183,8 +183,8 @@ try {
         await page.locator("#studioSettingsBtn").click();
         const settings = page.locator("#studioSettingsDlg");
         await expect(settings).toBeVisible();
-        await expect(settings.locator('[data-list="pillars"] textarea[data-desc]')).toBeVisible();
-        await expect(settings.locator('[data-list="audiences"] textarea[data-desc]')).toBeVisible();
+        await expect(settings.locator('[data-list="pillars"] textarea[data-desc]').first()).toBeVisible();
+        await expect(settings.locator('[data-list="audiences"] textarea[data-desc]').first()).toBeVisible();
         if (!phone) expect(await settings.evaluate(dialog => dialog.getBoundingClientRect().width)).toBeGreaterThan(640);
         if (viewport.width === 390) {
           const overflow = await settings.evaluate(dialog => dialog.scrollWidth - dialog.clientWidth);
