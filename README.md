@@ -177,6 +177,7 @@ npm run test:live
 This runs `test/live/**/*.live.ts` one provider at a time (each provider can take 1–3 minutes) and
 **spends real quota** on whichever CLIs are installed and signed in on your `PATH`. Any provider CLI
 not found on `PATH` is skipped cleanly. `npm test` does not run live tests.
+Each provider also runs an angles case for an unreachable page whose stored feed text supplies the article.
 
 ### Revisions and versions
 

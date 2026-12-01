@@ -35,10 +35,17 @@ const LIVE_ARTICLE = {
   expectedTerm: "consensus",
 } as const;
 
+const FEED_TEXT_ARTICLE = {
+  sourceUrl: "https://feed-only.invalid/",
+  url: "https://feed-only.invalid/newsfeed-lite-live-test",
+  title: "A field report on Project Quillfeather",
+  feedText: `The fictional coastal research group at Bellwether Point has begun Project Quillfeather, a quiet effort to restore the marsh paths used by migrating birds. The team chose the name for its hand-drawn survey maps, whose fine lines resemble the edge of a feather. Local volunteers will record changes each week and share the notes with neighboring towns.\n\nAt the center of the first season is a simple trial: crews have marked 37 small channels for careful clearing, leaving the wider reed beds untouched. Project lead Mara Venn says the number reflects the team's limited equipment and its promise to measure each change before expanding. The trial will continue through the end of autumn, with observations collected after every high tide.\n\nThe project also includes a public notebook describing which paths remain muddy, where nesting activity is visible, and when maintenance crews should wait. Bellwether Point plans to publish a summary after the season so other fictional harbor communities can compare methods. The group says the work is deliberately modest, focused on steady records and decisions that can be checked by residents as well as researchers.`,
+} as const;
+
 // Real CLI runs typically take 30-180 s; give each job 4 minutes.
 const JOB_TIMEOUT_SEC = 240;
 const WAIT_TIMEOUT_MS = (JOB_TIMEOUT_SEC + 15) * 1000;
-const PROVIDER_TEST_TIMEOUT_MS = WAIT_TIMEOUT_MS * 2 + 15_000;
+const PROVIDER_TEST_TIMEOUT_MS = WAIT_TIMEOUT_MS * 3 + 15_000;
 
 studio.putSettings({ jobTimeoutSec: JOB_TIMEOUT_SEC });
 
@@ -55,6 +62,20 @@ insertArticle({
   categories: null,
 });
 const articleId = (db.prepare(`SELECT id FROM articles WHERE url = ?`).get(LIVE_ARTICLE.url) as { id: number }).id;
+const feedTextSource = insertSource(FEED_TEXT_ARTICLE.sourceUrl);
+insertArticle({
+  source_id: feedTextSource.id,
+  url: FEED_TEXT_ARTICLE.url,
+  title: FEED_TEXT_ARTICLE.title,
+  excerpt: null,
+  image_path: null,
+  image_url: null,
+  author: null,
+  published_at: "2026-01-02T00:00:00.000Z",
+  categories: null,
+  feed_text: FEED_TEXT_ARTICLE.feedText,
+});
+const feedTextArticleId = (db.prepare(`SELECT id FROM articles WHERE url = ?`).get(FEED_TEXT_ARTICLE.url) as { id: number }).id;
 
 interface JobRow {
   id: number;
@@ -162,6 +183,40 @@ describe("live Studio provider tests", { concurrency: false }, () => {
           const detail = studio.getPostDetail(post.id);
           assert.ok((detail.draft ?? "").trim().length > 0, `${provider} draft text must be non-empty`);
           assert.ok(detail.versions.length >= 1, `${provider} draft must be saved as a version`);
+        });
+
+        await t.test("blocked page uses feed text", { timeout: WAIT_TIMEOUT_MS }, async () => {
+          const { post: feedTextPost } = studio.createPost(feedTextArticleId, null);
+          try {
+            studio.moveToAngle(feedTextPost.id, {
+              type: "commentary",
+              audience: "Hiring managers",
+              take: "Small, measured restoration projects can build community trust.",
+            });
+
+            const startedAt = Date.now();
+            const jobId = runner.startJob(feedTextPost.id, "angles", provider);
+            const job = await waitForJob(jobId);
+
+            console.log(
+              `[live:${provider}] feed-text angles: ${job.status} in ${formatSeconds(startedAt)} | fetched=${job.fetched === 1} | source_summary=${JSON.stringify(job.source_summary)}`,
+            );
+
+            assert.equal(job.status, "done", `${provider} feed-text angles job failed: ${job.error ?? "(no error)"}`);
+            assert.equal(job.fetched, 1, `${provider} feed-text angles job expected fetched=true`);
+            assert.match(
+              job.source_summary ?? "",
+              /Project Quillfeather/i,
+              `${provider} feed-text source_summary should mention Project Quillfeather`,
+            );
+            assert.equal(studio.getPostDetail(feedTextPost.id).angles.length, 3, `${provider} expected 3 feed-text angles`);
+          } finally {
+            try {
+              studio.deletePost(feedTextPost.id);
+            } catch {
+              // Best-effort cleanup so the next provider starts with a fresh post.
+            }
+          }
         });
       } finally {
         try {
