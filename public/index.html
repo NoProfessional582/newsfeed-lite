@@ -31,7 +31,7 @@
   :root[data-theme="dark"] {
     --paper: #1e1c18; --panel: #272420; --line: #3c3830; --soft: #322e28; --ink: #f1ece2; --muted: #a49c8e;
     --terracotta: #d9825f; --terracotta-dark: #e8a184; --moss: #8fa383; --ochre: #d6a75c;
-    --accent-soft: #3a342c; --on-primary: #1e1c18; --danger: #e07a63;
+    --accent-soft: #3a342c; --on-primary: #1e1c18; --danger: #e05d56;
     --hue-2: #8fb0c2; --hue-5: #c98f7c; --hue-6: #b3a3c0;
     /* After dark the page is already the card's color, so Kinship inverts the hero to a light card. */
     --hero-bg: #e0cfa8; --hero-ink: #221f1a; --hero-muted: #6b6459;
@@ -43,7 +43,7 @@
   body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--font-body); -webkit-font-smoothing: antialiased; }
   a { color: inherit; }
   button, input, select { font: inherit; color: inherit; }
-  h1, h2, h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.012em; text-wrap: balance; }
+  h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.012em; text-wrap: balance; }
 
   header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--paper) 88%, transparent);
     backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
@@ -205,6 +205,17 @@
   .toast button { border: 0; background: none; color: inherit; font-weight: 700; cursor: pointer; padding: 4px 6px; text-decoration: underline; }
   .toast button[hidden] { display: none; }
   @media (max-width: 767px) { .toast { bottom: 88px; } }
+  /* Only the toast's button takes clicks, so a toast never blocks what's under it. */
+  .toast { pointer-events: none; }
+  .toast button { pointer-events: auto; }
+  /* With the post modal open, the toast sits just above the modal's footer so it never covers its buttons:
+     anchored to the footer where supported, else a fixed offset clear of the footer's tallest layout. */
+  body:has(dialog.st-modal[open]) .toast { bottom: calc(max(4vh, 50vh - 500px) + 76px); }
+  @media (max-width: 767px) { body:has(dialog.st-modal[open]) .toast { bottom: 210px; } }
+  @supports (anchor-name: --a) {
+    .st-modal-foot { anchor-name: --st-foot; }
+    body:has(dialog.st-modal[open]) .toast { position-anchor: --st-foot; bottom: calc(anchor(top, 12px) + 12px); }
+  }
 
   .confirm { width: min(440px, calc(100vw - 32px)); }
   .confirm form { padding: 22px 24px 20px; }
@@ -232,7 +243,8 @@
   .src-actions .btn { padding: 4px 10px; font-size: 13px; }
   .tag { display: inline-block; font: 500 11px/1.6 var(--font-mono); padding: 0 7px; border-radius: 99px; background: var(--soft); color: var(--muted); margin-left: 6px; vertical-align: 1px; }
   .src-err { font-size: 12px; color: var(--danger); grid-column: 1; overflow-wrap: anywhere; }
-  .btn.danger:hover { color: var(--danger); border-color: var(--danger); }
+  .btn.danger { color: var(--danger); border-color: color-mix(in oklab, var(--danger) 45%, var(--line)); }
+  .btn.danger:hover { border-color: var(--danger); background: color-mix(in oklab, var(--danger) 10%, var(--panel)); }
   /* ---------------------------------------------------------------- Read, saved, coverage */
   .card.read h2 { color: var(--muted); }
   .card.read .thumb img { opacity: .55; filter: saturate(.5); }
@@ -387,13 +399,13 @@
     max-height: none; overflow: hidden; }
   dialog.st-modal[open] { display: flex; flex-direction: column; }
   dialog.st-modal::backdrop { background: rgba(34,31,26,.55); }
-  .st-modal-head { flex: none; align-items: flex-start; gap: 16px; }
+  .st-modal-head { flex: none; align-items: flex-start; gap: 16px; padding: 12px 24px; }
   .st-modal-head-text { flex: 1 1 auto; min-width: 0; }
   .st-modal-head .st-article { font: 600 20px/1.25 var(--font-display); margin: 0 0 4px; overflow-wrap: anywhere; }
   .st-modal-head .st-source { margin: 0; }
   .st-modal-tabs { flex: none; display: flex; gap: 4px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--soft); overflow-x: auto; }
   .st-modal-tabs[hidden] { display: none !important; }
-  .st-modal-tab { position: relative; padding: 11px 16px; border: 0; border-bottom: 2px solid transparent; background: none;
+  .st-modal-tab { position: relative; padding: 9px 14px; border: 0; border-bottom: 2px solid transparent; background: none;
     color: var(--muted); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; transition: color .15s, border-color .15s; }
   .st-modal-tab:hover:not(:disabled) { color: var(--ink); }
   .st-modal-tab.is-past { color: var(--ink); }
@@ -401,14 +413,17 @@
   .st-modal-tab.is-current::after { content: "•"; margin-left: 6px; color: var(--terracotta); }
   .st-modal-tab[aria-selected="true"] { color: var(--terracotta-dark); border-bottom-color: var(--terracotta); }
   .st-modal-tab:disabled { opacity: .4; cursor: not-allowed; }
-  .st-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 20px 24px 28px; }
-  .st-modal-foot { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end;
-    padding: 12px 24px; border-top: 1px solid var(--line); background: var(--panel); }
+  .st-modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 24px 20px; }
+  /* Delete and Back on the left, the stage's forward actions on the right. */
+  .st-modal-foot { flex: none; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between;
+    padding: 10px 24px; border-top: 1px solid var(--line); background: var(--panel); }
   .st-modal-foot[hidden] { display: none !important; }
-  .st-modal-foot .destructive { margin-right: auto; }
+  .st-foot-left, .st-foot-right { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+  .st-foot-right { margin-left: auto; justify-content: flex-end; }
   .st-article { font: 600 18px/1.3 var(--font-display); margin: 0 0 4px; overflow-wrap: anywhere; }
-  .st-article a { color: var(--ink); text-decoration-color: var(--line); text-underline-offset: 2px; }
-  .st-article a:hover { color: var(--terracotta); }
+  .st-article a { color: var(--ink); text-decoration: none; }
+  .st-article a:hover { color: var(--terracotta); text-decoration: underline; text-underline-offset: 2px; }
+  .st-ext { color: var(--muted); font-size: .8em; }
   .st-source { margin: 0 0 14px; font: 12px/1.4 var(--font-mono); color: var(--muted); }
   .st-label { display: block; font-weight: 600; font-size: 14px; margin: 14px 0 6px; }
   .st-label span { font-weight: 400; color: var(--muted); }
@@ -418,12 +433,18 @@
   .st-form, .st-manual-angle, .st-approve-angle, .st-revise { max-width: 80ch; }
   #studioNote { min-height: 110px; }
   #studioTake { min-height: 170px; }
-  #studioAudience { max-width: 360px; }
+  select.st-field { width: auto; max-width: 100%; }
+  #studioAudience { width: 100%; max-width: 360px; }
   .st-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 18px; }
   .st-box { max-width: 80ch; margin-top: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); }
   .st-angle, .st-post { max-width: 80ch; white-space: pre-wrap; font-size: 14px; overflow-wrap: anywhere; }
   .st-hint { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
-  .st-readonly-hint { margin: 0 0 14px; font-style: italic; }
+  .st-readonly-hint { display: inline-block; margin: 0 0 14px; padding: 2px 10px; border-radius: 99px; background: var(--soft);
+    font: 500 11.5px/1.6 var(--font-mono); }
+  .st-modal-body:has(.st-readonly-hint) .st-box { background: color-mix(in oklab, var(--soft) 55%, var(--panel)); }
+  /* The shared two-column layout: a wider main column and a side column, stacked on narrow screens. */
+  .st-split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  @media (max-width: 900px) { .st-split { grid-template-columns: minmax(0, 1fr); } }
   .st-other-angles { margin-top: 18px; }
   .st-other-angles summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--muted); user-select: none; }
   .st-other-angles summary:hover { color: var(--ink); }
@@ -440,6 +461,7 @@
   .st-angle-card.is-picked { border-color: color-mix(in oklab, var(--terracotta) 60%, var(--line)); background: var(--accent-soft); }
   .st-angle-card.is-muted { opacity: .82; }
   .st-angle-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .st-angle-head strong { font: 600 16px/1.3 var(--font-display); }
   .st-angle-hook { margin: 8px 0 4px; font-weight: 600; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .st-angle-outline { margin: 0; color: var(--muted); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .st-draft-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -449,9 +471,13 @@
   textarea.st-draft { min-height: 50vh; }
   @media (max-width: 767px) {
     dialog.st-modal { width: 100vw; height: 100vh; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
-    .st-modal-tabs { padding: 0 12px; }
+    .st-modal-head { padding: 12px 16px; }
+    .st-modal-tabs { gap: 0; padding: 0 8px; }
+    /* All five tabs share the width, so none scrolls off a 360px phone. */
+    .st-modal-tab { flex: 1 1 auto; min-width: 0; padding: 10px 4px; font-size: 12.5px; text-align: center; }
+    .st-modal-tab.is-current::after { margin-left: 3px; }
     .st-modal-body { padding: 16px 16px 24px; }
-    .st-modal-foot { padding: 12px 16px; }
+    .st-modal-foot { padding: 10px 16px; }
     .st-draft-grid { grid-template-columns: minmax(0, 1fr); }
     textarea.st-draft { min-height: 260px; }
   }

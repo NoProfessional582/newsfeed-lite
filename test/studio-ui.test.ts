@@ -24,7 +24,10 @@ const script = readFileSync(new URL("../public/studio.js", import.meta.url), "ut
 const source = database.insertSource("https://example.test/");
 const editable = "input:not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled]), select:not([disabled])";
 
-function seedPost(title: string, stage: "idea" | "angle" | "draft") {
+const STAGE_ORDER = ["idea", "angle", "draft", "approved", "posted"] as const;
+type Stage = typeof STAGE_ORDER[number];
+
+function seedPost(title: string, stage: Stage) {
   const url = new URL(encodeURIComponent(title), source.url).href;
   database.insertArticle({
     source_id: source.id, url, title, excerpt: "Fixture excerpt", image_path: null, image_url: null,
@@ -34,11 +37,14 @@ function seedPost(title: string, stage: "idea" | "angle" | "draft") {
   const { post } = studio.createPost(article.id, "Fixture note");
   if (stage === "idea") return post.id;
   studio.moveToAngle(post.id, { type: "commentary", audience: studio.getSettings().audiences[0].name, take: "Fixture take" });
-  if (stage === "draft") {
-    studio.addManualAngle(post.id, { title: "Fixture angle", hook: "A hook", outline: "An outline" });
-    studio.approveAngle(post.id, studio.getPostDetail(post.id).angles[0].id);
-    studio.saveDraft(post.id, "Original draft");
-  }
+  if (stage === "angle") return post.id;
+  studio.addManualAngle(post.id, { title: "Fixture angle", hook: "A hook", outline: "An outline" });
+  studio.approveAngle(post.id, studio.getPostDetail(post.id).angles[0].id);
+  studio.saveDraft(post.id, "Original draft");
+  if (stage === "draft") return post.id;
+  studio.approveDraft(post.id);
+  if (stage === "approved") return post.id;
+  studio.markPosted(post.id, null);
   return post.id;
 }
 
@@ -81,9 +87,14 @@ function boot(fetchStudio: typeof app.request = app.request.bind(app)) {
   }, { filename: "public/studio.js" });
 
   const click = (selector: string, root?: ParentNode) => find(selector, root).click();
+  const body = find("#studioModalBody", modal);
+  const foot = find("#studioModalFoot", modal);
+  // The data-action values in a footer group, in order.
+  const actions = (group: string) =>
+    [...foot.querySelectorAll<HTMLElement>(`${group} [data-action]`)].map(b => b.dataset.action);
   const tab = (stage: string) => find<HTMLButtonElement>(`[role="tab"][data-stage-tab="${stage}"]`, modal);
   return {
-    document, modal, settings, find, click, tab, messages,
+    document, modal, settings, body, foot, actions, find, click, tab, messages, editableSelector: editable,
     async showBoard() {
       document.body.classList.add("studio-on");
       document.dispatchEvent(new CustomEvent("viewchange", { detail: "studio" }));
@@ -100,6 +111,12 @@ function boot(fetchStudio: typeof app.request = app.request.bind(app)) {
       const event = new Event("keydown", { bubbles: true, cancelable: true });
       Object.defineProperty(event, "key", { value: key });
       assert.equal(target.dispatchEvent(event), false, `${key} should be handled`);
+    },
+    change(selector: string, value: string) {
+      const field = find<HTMLSelectElement>(selector, modal);
+      // linkedom's select.value is read-only, so the option is selected directly.
+      for (const option of field.querySelectorAll("option")) option.toggleAttribute("selected", option.value === value);
+      field.dispatchEvent(new Event("change", { bubbles: true }));
     },
     edit(selector: string, value: string) {
       const field = find<HTMLInputElement | HTMLTextAreaElement>(selector, modal);
@@ -120,7 +137,8 @@ test("loads the board and opens and closes a post with the current and future ta
   assert.match(ui.find(`button[data-id="${id}"]`, column).textContent!, /An idea from the feed/);
   assert.equal(ui.modal.open, false);
   await ui.openPost(id);
-  assert.equal(ui.find("#studioModalTitle a", ui.modal).textContent, "An idea from the feed");
+  assert.equal(ui.find("#studioModalTitle a", ui.modal).textContent, "An idea from the feed ↗");
+  assert.equal(ui.find("#studioModalTitle .st-ext", ui.modal).getAttribute("aria-hidden"), "true");
   assert.equal(ui.tab("idea").getAttribute("aria-selected"), "true");
   assert.equal(ui.tab("idea").disabled, false);
   assert.ok(ui.find("#studioNote", ui.modal));
@@ -244,4 +262,107 @@ test("saves settings through Studio and reloads the persisted values", async () 
   assert.ok(ui.settings.open);
   assert.equal(ui.find<HTMLTextAreaElement>("#setAbout", ui.settings).value, "I build tools for careful readers.");
   assert.equal(ui.find<HTMLInputElement>("#setDays", ui.settings).value, "42");
+});
+
+test("each active stage puts its forward actions in the footer once, after Delete and Back", async () => {
+  const expected: Record<Stage, string[]> = {
+    idea: ["save-form", "to-angle", "generate"],
+    angle: ["approve-manual", "approve-angle"],
+    draft: ["save-version", "approve-draft"],
+    approved: ["mark-posted"],
+    posted: [],
+  };
+  const ui = boot();
+  const ids = Object.fromEntries(STAGE_ORDER.map(stage => [stage, seedPost(`Footer at ${stage}`, stage)]));
+  await ui.showBoard();
+  for (const stage of STAGE_ORDER) {
+    await ui.openPost(ids[stage]);
+    assert.deepEqual(ui.actions(".st-foot-left"), stage === "idea" ? ["delete"] : ["delete", "back"], stage);
+    assert.deepEqual(ui.actions(".st-foot-right"), expected[stage], stage);
+    assert.ok(ui.find('.st-foot-left button.btn.danger[data-action="delete"]', ui.foot));
+    assert.equal(ui.modal.querySelector(".destructive"), null);
+    for (const action of [...expected[stage], "delete", "back"]) {
+      assert.ok(ui.modal.querySelectorAll(`[data-action="${action}"]`).length <= 1, `${action} is duplicated at ${stage}`);
+    }
+    ui.click("#studioModalClose", ui.modal);
+    await setImmediate();
+  }
+  // The Angle footer keeps its provider picker beside the approve button; only the form's Save stays in the body.
+  await ui.openPost(ids.angle);
+  assert.ok(ui.find("#approveProvider", ui.foot));
+  assert.ok(ui.find('[data-action="save-form"]', ui.body));
+  assert.equal(ui.body.querySelector('[data-action="approve-angle"]'), null);
+});
+
+test("earlier tabs show only Delete and Back in the footer and nothing editable", async () => {
+  const ui = boot();
+  const id = seedPost("Read-only tabs", "approved");
+  await ui.showBoard();
+  await ui.openPost(id);
+  for (const stage of ["idea", "angle", "draft"]) {
+    ui.tab(stage).click();
+    await setImmediate();
+    assert.deepEqual(ui.actions(".st-foot-left"), ["delete", "back"], stage);
+    assert.equal(ui.foot.querySelector(".st-foot-right"), null, stage);
+    assert.equal(ui.modal.querySelectorAll(ui.editableSelector).length, 0, stage);
+  }
+});
+
+test("footer controls stay in step with the body: Use this, the approve provider and the generate picker", async () => {
+  const ui = boot();
+  const angleId = seedPost("Footer sync at Angle", "angle");
+  studio.addManualAngle(angleId, { title: "Picked angle", hook: "A hook", outline: "An outline" });
+  const ideaId = seedPost("Footer sync at Idea", "idea");
+  await ui.showBoard();
+
+  await ui.openPost(angleId);
+  const approve = ui.find<HTMLButtonElement>("#approveAngleBtn", ui.foot);
+  assert.equal(approve.disabled, true);
+  ui.click('[data-action="use-angle"]', ui.body);
+  assert.equal(approve.disabled, false);
+  assert.equal(ui.find<HTMLButtonElement>('[data-action="approve-manual"]', ui.foot).disabled, false);
+  ui.change("#approveProvider", "codex");
+  assert.equal(approve.textContent, "Approve and draft with Codex");
+  ui.click("#studioModalClose", ui.modal);
+  await setImmediate();
+
+  await ui.openPost(ideaId);
+  ui.change("#studioProvider", "claude");
+  assert.equal(ui.find('[data-action="generate"]', ui.foot).textContent, "Generate angles with Claude");
+});
+
+test("the modal body scrolls to the top for a new post or stage, and keeps its place on the same stage", async () => {
+  const ui = boot();
+  const first = seedPost("Scroll first", "angle");
+  const second = seedPost("Scroll second", "draft");
+  await ui.showBoard();
+
+  await ui.openPost(first);
+  ui.body.scrollTop = 400;
+  ui.click('[data-action="save-form"]', ui.body);   // an in-place action on the same stage
+  await setImmediate();
+  assert.equal(ui.messages.at(-1), "Saved.");
+  assert.equal(ui.body.scrollTop, 400);
+
+  ui.tab("idea").click();
+  await setImmediate();
+  assert.equal(ui.body.scrollTop, 0);
+
+  ui.body.scrollTop = 300;
+  ui.click("#studioModalClose", ui.modal);
+  await setImmediate();
+  await ui.openPost(first);
+  assert.equal(ui.body.scrollTop, 0, "reopening the same post starts at the top");
+
+  ui.body.scrollTop = 250;
+  ui.click('[data-action="back"]', ui.foot);   // moves the post back to Idea through act()
+  await setImmediate();
+  assert.equal(ui.tab("idea").getAttribute("aria-selected"), "true");
+  assert.equal(ui.body.scrollTop, 0);
+  ui.click("#studioModalClose", ui.modal);
+  await setImmediate();
+
+  ui.body.scrollTop = 500;
+  await ui.openPost(second);
+  assert.equal(ui.body.scrollTop, 0);
 });
