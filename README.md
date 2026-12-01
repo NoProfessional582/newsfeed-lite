@@ -164,6 +164,20 @@ optional parts:
 Gemini reads its prompt from a file because Windows caps a command line at about 32,000 characters.
 Codex's `--search` is a top-level flag, so it comes before `exec`.
 
+#### Live provider tests
+
+The regular `npm test` suite uses fake CLIs and never contacts a real provider. To verify the real
+`agy`, `claude` and `codex` CLIs end to end (fetching a public article, generating angles, approving
+one and generating a draft in a throwaway database), run:
+
+```bash
+npm run test:live
+```
+
+This runs `test/live/**/*.live.ts` one provider at a time (each provider can take 1–3 minutes) and
+**spends real quota** on whichever CLIs are installed and signed in on your `PATH`. Any provider CLI
+not found on `PATH` is skipped cleanly. `npm test` does not run live tests.
+
 ### Revisions and versions
 
 Every draft is kept as a version. To revise, write an instruction, and the AI rewrites the current
