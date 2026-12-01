@@ -94,7 +94,7 @@ function boot(fetchStudio: typeof app.request = app.request.bind(app)) {
     [...foot.querySelectorAll<HTMLElement>(`${group} [data-action]`)].map(b => b.dataset.action);
   const tab = (stage: string) => find<HTMLButtonElement>(`[role="tab"][data-stage-tab="${stage}"]`, modal);
   return {
-    document, modal, settings, body, foot, actions, find, click, tab, messages, editableSelector: editable,
+    document, modal, settings, body, foot, actions, find, click, tab, messages,
     async showBoard() {
       document.body.classList.add("studio-on");
       document.dispatchEvent(new CustomEvent("viewchange", { detail: "studio" }));
@@ -236,6 +236,100 @@ test("debounces draft edits and flushes pending edits on tab switch and dialog c
   assert.equal(studio.getPost(id).draft, "Flushed when the dialog closed");
 });
 
+test("Draft preview folds at whitespace, preserving the full draft text", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = boot();
+  const id = seedPost("Draft preview fold", "draft");
+  await ui.showBoard();
+  await ui.openPost(id);
+  const preview = ui.find("#studioPreview", ui.body);
+  const prefix = "<&> " + "word ".repeat(39) + "last";
+  for (const [before, after] of [
+    [prefix, "\ncomplete the sentence."],
+    ["x".repeat(210), " rest"],
+    ["Word " + "x".repeat(205), "\nrest"],
+    ["x".repeat(210), "xyz"],
+  ]) {
+    ui.edit("#studioDraft", before + after);
+    const fold = ui.find(".st-fold", preview);
+    const contents = [...preview.childNodes];
+    assert.equal(contents.slice(0, contents.indexOf(fold)).map(node => node.textContent).join(""), before);
+    assert.equal(ui.find(".st-rest", preview).textContent, after);
+  }
+  const atLimit = "x".repeat(210);
+  ui.edit("#studioDraft", atLimit);
+  assert.equal(preview.textContent, atLimit);
+  assert.equal(preview.querySelector(".st-fold"), null);
+  ui.edit("#studioDraft", "   ");
+  assert.ok(preview.querySelector(".st-preview-empty"));
+  ui.modal.close();
+  await setImmediate();
+});
+
+test("Draft version history uses display names in both workspaces", async () => {
+  const ui = boot();
+  const id = seedPost("Version authors", "draft");
+  for (const author of ["agy", "claude", "codex"]) {
+    database.db.prepare("INSERT INTO studio_versions (post_id, author, text) VALUES (?, ?, ?)").run(id, author, "Original draft");
+  }
+  const names = ["Codex", "Claude", "Gemini", "You"];
+  const checkVersions = (restoreCount: number) => {
+    const panel = ui.find("details.st-versions-panel[open]", ui.body);
+    assert.equal(ui.find("summary", panel).textContent, "Version history (4)");
+    assert.deepEqual([...panel.querySelectorAll(".st-version-head span")].map(span => span.textContent?.split(" · ")[0]), names);
+    assert.equal(panel.querySelectorAll('[data-action="restore"]').length, restoreCount);
+  };
+  await ui.showBoard();
+  await ui.openPost(id);
+  checkVersions(4);
+  ui.modal.close();
+  await setImmediate();
+  studio.approveDraft(id);
+  await ui.showBoard();
+  await ui.openPost(id);
+  ui.tab("draft").click();
+  await setImmediate();
+  checkVersions(0);
+});
+
+test("publishing views show the post, first comment, and controls in their columns", async () => {
+  const ui = boot();
+  const id = seedPost("Publishing layout", "draft");
+  studio.updatePost(id, { first_comment: "Read the source article." });
+  studio.approveDraft(id);
+  studio.setSuggestions(id, ["I prefer measurable outcomes."]);
+  await ui.showBoard();
+  await ui.openPost(id);
+  const checkSplit = () => {
+    const split = ui.find(".st-split", ui.body);
+    const [left, right] = [...split.children];
+    assert.deepEqual([...left.querySelectorAll(".st-post")].map(box => box.textContent), ["Original draft", "Read the source article."]);
+    assert.equal(right.querySelectorAll(".st-copy-row [data-action^='copy-']:not([disabled])").length, 2);
+    assert.equal(ui.find(".st-pos .st-actions", right).querySelectorAll("button").length, 2);
+    return right;
+  };
+
+  const live = "https://www.linkedin.com/posts/example";
+  ui.find<HTMLInputElement>("#postedUrl", checkSplit()).value = live;
+  ui.click('[data-action="mark-posted"]', ui.foot);
+  await setImmediate();
+  assert.equal(studio.getPost(id).posted_url, live);
+  assert.equal(checkSplit().querySelector("#postedUrl"), null);
+  const posted = ui.find(".st-post-meta", ui.body);
+  assert.match(posted.textContent!, /^Posted .+ · Archives in /);
+  assert.equal(ui.find("a", posted).getAttribute("href"), live);
+
+  ui.modal.close();
+  await setImmediate();
+  database.db.prepare("UPDATE studio_posts SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", id);
+  ui.click('[data-mode="archive"]');
+  await setImmediate();
+  ui.click(`#studioArchive button[data-id="${id}"]`);
+  await setImmediate();
+  assert.match(ui.find(".st-post-meta", ui.body).textContent!, /^Posted .+ · archived /);
+  assert.ok(ui.find('[data-action="unarchive"]', checkSplit()));
+});
+
 test("Retry uses the provider from the failed job", async () => {
   const id = seedPost("Failed angles job", "angle");
   const job = database.db.prepare(`INSERT INTO studio_jobs (post_id, kind, provider, status, error)
@@ -331,15 +425,27 @@ test("each active stage puts its forward actions in the footer once, after Delet
 
 test("earlier tabs show only Delete and Back in the footer and nothing editable", async () => {
   const ui = boot();
-  const id = seedPost("Read-only tabs", "approved");
+  const id = seedPost("Read-only tabs", "posted");
+  database.db.prepare(`INSERT INTO studio_angles (post_id, provider, title, hook, outline)
+    VALUES (?, 'claude', 'Another angle', 'Another hook', 'Another outline')`).run(id);
   await ui.showBoard();
   await ui.openPost(id);
-  for (const stage of ["idea", "angle", "draft"]) {
+  for (const stage of ["idea", "angle", "draft", "approved"]) {
     ui.tab(stage).click();
     await setImmediate();
     assert.deepEqual(ui.actions(".st-foot-left"), ["delete", "back"], stage);
     assert.equal(ui.foot.querySelector(".st-foot-right"), null, stage);
-    assert.equal(ui.modal.querySelectorAll(ui.editableSelector).length, 0, stage);
+    assert.equal(ui.modal.querySelectorAll("input:not([disabled]), textarea:not([disabled]), select:not([disabled])").length, 0, stage);
+    assert.ok(ui.find(".st-readonly-hint", ui.body));
+    const split = ui.find(".st-split", ui.body);
+    assert.equal(split.children.length, 2, stage);
+    if (stage === "angle") {
+      assert.equal(ui.find("h3", split).textContent, "All generated angles (2)");
+      const badges = split.querySelectorAll(".st-angle-card .st-chip");
+      assert.equal(badges.length, 1);
+      assert.equal(badges[0].textContent, "Approved");
+      assert.equal(badges[0].closest(".st-angle-card")?.querySelector("strong")?.textContent, "Fixture angle");
+    }
   }
 });
 

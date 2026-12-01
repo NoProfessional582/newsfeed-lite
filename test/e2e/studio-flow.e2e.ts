@@ -135,8 +135,9 @@ try {
     await shot('05-draft-ai');
     await draft.fill((await draft.inputValue()) + '\n\nA practical takeaway: start small and measure the results.');
     await expect(modal.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15000 });
-    await modal.getByLabel('What should change?').fill('Make the opening more concise while keeping the practical takeaway.');
-    await modal.getByRole('button', { name: /^Revise with/ }).click();
+    const revise = modal.locator('.st-draft-grid .st-revise');
+    await revise.getByLabel('What should change?').fill('Make the opening more concise while keeping the practical takeaway.');
+    await revise.getByRole('button', { name: /^Revise with/ }).click();
     await expect(modal.getByRole('button', { name: 'Save version' })).toBeDisabled({ timeout: 15000 });
     await expect(modal.getByRole('button', { name: 'Save version' })).toBeEnabled({ timeout: 180000 });
     await expect(draft).toBeEditable({ timeout: 180000 });
@@ -146,26 +147,35 @@ try {
       throw new Error('Revision failed');
     }
     await shot('06-revised');
+    const firstComment = 'Continue reading at the source article.';
+    await modal.getByLabel(/^First comment/).fill(firstComment);
     await modal.getByRole('button', { name: 'Save version' }).click();
     await expect(page.getByText('Version saved.')).toBeVisible();
+    await expect(modal.locator('.st-versions-panel summary')).toHaveText(/^Version history \(\d+\)$/);
     await shot('07-version');
     await modal.getByRole('button', { name: 'Approve draft' }).click();
     await expect(modal.getByRole('button', { name: 'Mark as posted' })).toBeVisible();
+    const published = modal.locator('.st-split');
+    await expect(published.getByText(firstComment, { exact: true })).toBeVisible();
     await shot('08-approved');
-    await modal.getByRole('button', { name: 'Copy post' }).click();
+    const copy = published.locator('.st-copy-row');
+    await copy.getByRole('button', { name: 'Copy post', exact: true }).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('');
-    const copyFirst = modal.getByRole('button', { name: 'Copy first comment' });
-    if (await copyFirst.isEnabled()) {
-      await copyFirst.click();
-      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('');
-    }
+    await copy.getByRole('button', { name: 'Copy first comment', exact: true }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(firstComment);
+    const liveUrl = 'https://www.linkedin.com/posts/layout-walkthrough';
+    await published.getByLabel(/^LinkedIn link/).fill(liveUrl);
     await modal.getByRole('button', { name: 'Mark as posted' }).click();
-    await expect(modal.getByText(/^Posted /).first()).toBeVisible();
+    const posted = modal.locator('.st-post-meta');
+    await expect(posted).toHaveText(/^Posted /);
+    await expect(posted.getByRole('link', { name: 'Open the live post' })).toHaveAttribute('href', liveUrl);
     await shot('09-posted');
     for (const stage of ['Idea', 'Angle', 'Draft', 'Approved']) {
       await modal.getByRole('tab', { name: stage, exact: true }).click();
+      await expect(modal.locator('.st-readonly-hint')).toBeVisible();
+      await expect(modal.locator('.st-split')).toHaveCount(1);
+      await expect(modal.locator('input:enabled, textarea:enabled, select:enabled')).toHaveCount(0);
       await shot(`10-summary-${stage.toLowerCase()}`);
-      await expect(modal.locator('input:not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled]), select:not([disabled])')).toHaveCount(0);
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await shot('11-phone-modal');
