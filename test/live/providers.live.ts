@@ -38,7 +38,7 @@ const LIVE_ARTICLE = {
 const FEED_TEXT_ARTICLE = {
   sourceUrl: "https://feed-only.invalid/",
   url: "https://feed-only.invalid/newsfeed-lite-live-test",
-  title: "A field report on Project Quillfeather",
+  title: "A field report on coastal marsh restoration",
   feedText: `The fictional coastal research group at Bellwether Point has begun Project Quillfeather, a quiet effort to restore the marsh paths used by migrating birds. The team chose the name for its hand-drawn survey maps, whose fine lines resemble the edge of a feather. Local volunteers will record changes each week and share the notes with neighboring towns.\n\nAt the center of the first season is a simple trial: crews have marked 37 small channels for careful clearing, leaving the wider reed beds untouched. Project lead Mara Venn says the number reflects the team's limited equipment and its promise to measure each change before expanding. The trial will continue through the end of autumn, with observations collected after every high tide.\n\nThe project also includes a public notebook describing which paths remain muddy, where nesting activity is visible, and when maintenance crews should wait. Bellwether Point plans to publish a summary after the season so other fictional harbor communities can compare methods. The group says the work is deliberately modest, focused on steady records and decisions that can be checked by residents as well as researchers.`,
 } as const;
 
@@ -206,8 +206,8 @@ describe("live Studio provider tests", { concurrency: false }, () => {
             assert.equal(job.fetched, 1, `${provider} feed-text angles job expected fetched=true`);
             assert.match(
               job.source_summary ?? "",
-              /Project Quillfeather/i,
-              `${provider} feed-text source_summary should mention Project Quillfeather`,
+              /Quillfeather|Bellwether|Mara Venn|\b37\b/i,
+              `${provider} feed-text source_summary should mention a detail unique to the feed text`,
             );
             assert.equal(studio.getPostDetail(feedTextPost.id).angles.length, 3, `${provider} expected 3 feed-text angles`);
           } finally {
