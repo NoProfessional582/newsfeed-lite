@@ -1,14 +1,40 @@
 # Starts newsfeed-lite's server on 127.0.0.1:4600 (config.json "port") in the background.
 # Safe to run when already running.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .local\start-newsfeed.ps1
+#   ... -InstallStartup   also start it at Windows login (a shortcut in your Startup folder)
+#   ... -RemoveStartup    stop starting it at login
 #
 # If this script is run from inside a Windows job (as Claude's shell tools do), the server would
 # die when that app closes or updates. So it relaunches itself through WMI, which starts a process
 # outside any job, and waits for the server to answer.
-param([switch]$Detached)
+param([switch]$Detached, [switch]$InstallStartup, [switch]$RemoveStartup)
 $ErrorActionPreference = "Stop"
 $local = $PSScriptRoot
 $root = Split-Path -Parent $local
+
+# PowerShell is hosted by "conhost --headless" so no console window ever appears
+# (-WindowStyle Hidden still flashes one for a moment).
+$conhost = Join-Path $env:SystemRoot "System32\conhost.exe"
+$powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+$headless = "`"$conhost`" --headless `"$powershell`" -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+
+$startupLnk = Join-Path ([Environment]::GetFolderPath("Startup")) "Newsfeed Lite.lnk"
+if ($RemoveStartup) {
+  Remove-Item $startupLnk -ErrorAction SilentlyContinue
+  Write-Host "Removed from startup."
+  return
+}
+if ($InstallStartup) {
+  $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($startupLnk)
+  $lnk.TargetPath = $conhost
+  $lnk.Arguments = "--headless `"$powershell`" -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+  $lnk.WorkingDirectory = $root
+  $lnk.WindowStyle = 7
+  $lnk.Description = "Newsfeed Lite server (http://127.0.0.1:4600)"
+  $lnk.Save()
+  Write-Host "Added to startup: $startupLnk"
+  # carry on and start it now too
+}
 $port = (Get-Content (Join-Path $root "config.json") -Raw | ConvertFrom-Json).port
 if (-not $port) { $port = 4600 }
 
@@ -25,7 +51,7 @@ function Test-InJob {
 
 if (-not (Test-Newsfeed)) {
   if (-not $Detached -and (Test-InJob)) {
-    $cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Detached"
+    $cmd = "$headless -Detached"
     $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $root }
     if ($r.ReturnValue -ne 0) { throw "Couldn't relaunch outside the job (WMI error $($r.ReturnValue))" }
   } else {

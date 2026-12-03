@@ -28,6 +28,23 @@ Open **Sources** and add URLs. Any of these work:
 A crawl runs at startup, every `intervalMinutes`, and when you click **Refresh**. For a single
 headless run, for example from a Windows scheduled task, use `npm run crawl`.
 
+### Run in the background on Windows
+
+To keep the server running without a terminal, and optionally start it at login:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .local\start-newsfeed.ps1                  # start now
+powershell -NoProfile -ExecutionPolicy Bypass -File .local\start-newsfeed.ps1 -InstallStartup  # start now and at every login
+powershell -NoProfile -ExecutionPolicy Bypass -File .local\start-newsfeed.ps1 -RemoveStartup   # stop starting at login
+powershell -NoProfile -ExecutionPolicy Bypass -File .local\stop-newsfeed.ps1                   # stop the server
+```
+
+The start script does nothing if the server is already answering. `-InstallStartup` adds a
+"Newsfeed Lite" shortcut to your Startup folder that runs the script through `conhost --headless`,
+so no console window appears at login. Output goes to `.local\newsfeed.log` and
+`.local\newsfeed.err.log`. Keep the clone outside `%LOCALAPPDATA%` if you run it from a packaged
+app's terminal: those writes can be redirected to a folder the login shortcut can't see.
+
 ### Being polite to sites
 
 - Requests to one host are spaced `perHostDelayMs` apart, and a run sends at most
