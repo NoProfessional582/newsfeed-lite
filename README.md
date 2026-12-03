@@ -4,7 +4,7 @@ A small local crawler for tech news. You give it sites, topic pages or feed URLs
 **preview** of each recent article: headline, a 640×400 image, and a short highlight or the first few
 lines. A local web page shows the previews, and each one links to the full article.
 
-It's a lighter version of [news-crawler](https://github.com/NoProfessional582/news-crawler), without
+It's a lighter version of news-crawler, without
 Docker, Postgres, Redis, LLM enrichment or Telegram. It needs one Node process and one SQLite file.
 
 ## Run
